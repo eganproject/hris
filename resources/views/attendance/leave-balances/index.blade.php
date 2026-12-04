@@ -2,10 +2,17 @@
     <div class="mx-auto max-w-6xl space-y-6">
         <section class="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
             <div>
-                <p class="text-sm font-medium text-gray-500"><a href="{{ route('attendance.leave-types.index') }}" class="hover:text-gray-700">Jenis Cuti</a> · Tahun {{ $year }}</p>
+                <p class="text-sm font-medium text-gray-500"><a href="{{ route('attendance.leave-types.index') }}" class="hover:text-gray-700">Jenis Cuti</a> · {{ $contractMode ? 'Periode berjalan (per kontrak)' : 'Tahun '.$year }}</p>
                 <h1 class="mt-1 text-2xl font-semibold text-gray-950">Kuota Cuti per Karyawan</h1>
-                <p class="mt-1 text-sm text-gray-500">Sesuaikan jatah cuti tahunan tiap karyawan. Kosongkan/samakan dengan default agar mengikuti kuota default.</p>
+                <p class="mt-1 text-sm text-gray-500">
+                    @if ($contractMode)
+                        Jatah cuti untuk periode yang sedang berjalan tiap karyawan. Saldo kembali penuh saat kontrak baru/perpanjangan dimulai dan tiap 12 bulan sejak mulai kontrak.
+                    @else
+                        Sesuaikan jatah cuti tahunan tiap karyawan. Kosongkan/samakan dengan default agar mengikuti kuota default.
+                    @endif
+                </p>
             </div>
+            <a href="{{ route('attendance.leave-balances.period') }}" class="rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 shadow-xs hover:bg-gray-50">Aturan reset saldo</a>
         </section>
 
         @if (session('status'))
@@ -14,12 +21,16 @@
 
         <section class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
             <form method="GET" action="{{ route('attendance.leave-balances.index') }}" class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                @if ($contractMode)
+                    <p class="text-sm text-gray-500">Reset per kontrak aktif sejak {{ $contractSince->translatedFormat('j M Y') }}.</p>
+                @else
                 <div class="flex items-center gap-2">
                     <a href="{{ route('attendance.leave-balances.index', array_merge(request()->query(), ['year' => $year - 1])) }}" class="rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-600 hover:bg-gray-50">‹</a>
                     <span class="rounded-md border border-gray-300 px-4 py-2 text-sm font-medium text-gray-800">{{ $year }}</span>
                     <a href="{{ route('attendance.leave-balances.index', array_merge(request()->query(), ['year' => $year + 1])) }}" class="rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-600 hover:bg-gray-50">›</a>
                     <input type="hidden" name="year" value="{{ $year }}">
                 </div>
+                @endif
                 <div class="flex flex-col gap-2 sm:flex-row">
                     <select name="branch_id" onchange="this.form.submit()" class="rounded-md border border-gray-300 px-3 py-2 text-sm shadow-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/20">
                         <option value="">Semua lokasi</option>
@@ -62,11 +73,14 @@
                                         <td>
                                             <p class="font-medium text-gray-950">{{ $employee->full_name }}</p>
                                             <p class="mt-0.5 text-xs text-gray-500">{{ $employee->employee_number }} · {{ $employee->department?->name ?? '—' }}</p>
+                                            @if ($contractMode)
+                                                <p class="mt-0.5 text-xs text-gray-400">Periode {{ $cells[$employee->id]['period']->label() }}</p>
+                                            @endif
                                         </td>
                                         @foreach ($types as $type)
                                             @php
-                                                $override = $overrides[$employee->id][$type->id] ?? null;
-                                                $value = $override?->quota_days ?? ($type->default_quota_days ?? 0);
+                                                $override = $cells[$employee->id][$type->id]['custom'];
+                                                $value = $cells[$employee->id][$type->id]['value'];
                                             @endphp
                                             <td class="text-center">
                                                 <input type="number" min="0" max="365" name="quota[{{ $employee->id }}][{{ $type->id }}]" value="{{ $value }}" class="w-20 rounded-md border px-2 py-1.5 text-center text-sm shadow-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 {{ $override ? 'border-primary/40 bg-primary-soft' : 'border-gray-300' }}" title="{{ $override ? 'Kuota khusus' : 'Mengikuti default' }}">

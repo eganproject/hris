@@ -362,13 +362,13 @@
 
     <section class="rounded-lg border border-gray-200 bg-white p-6 shadow-sm" role="tabpanel" data-stepper-panel="3" hidden>
         <h2 class="text-base font-semibold text-gray-950">Saldo Cuti</h2>
-        <p class="mt-1 text-sm text-gray-500">Kuota cuti untuk tahun {{ now()->year }}. Kosongkan sebuah kolom untuk memakai kuota default jenis cuti tersebut.</p>
         @php
-            $leaveYear = now()->year;
-            $balanceOverrides = $employee->exists
-                ? $employee->leaveBalances->where('year', $leaveYear)->keyBy('leave_type_id')
-                : collect();
+            $leaveService = app(\App\Services\LeaveBalanceService::class);
+            $leavePeriod = $employee->exists ? $leaveService->period($employee, now()) : null;
         @endphp
+        <p class="mt-1 text-sm text-gray-500">
+            Kuota cuti untuk {{ $leavePeriod && $leavePeriod->kind !== 'calendar' ? 'periode '.$leavePeriod->label() : 'tahun '.now()->year }}. Kosongkan sebuah kolom untuk memakai kuota default jenis cuti tersebut.
+        </p>
         @if ($leaveTypes->isEmpty())
             <div class="mt-4 rounded-md border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm text-gray-500">
                 Belum ada jenis cuti yang memakai kuota. Tambahkan lebih dulu di menu <span class="font-medium">Jenis Cuti</span>.
@@ -378,7 +378,7 @@
                 @foreach ($leaveTypes as $type)
                     @php
                         $default = (int) ($type->default_quota_days ?? 0);
-                        $current = old("leave_balance.{$type->id}", optional($balanceOverrides->get($type->id))->quota_days ?? $default);
+                        $current = old("leave_balance.{$type->id}", $leavePeriod ? ($leaveService->override($employee, $type, $leavePeriod)?->quota_days ?? $default) : $default);
                     @endphp
                     <div>
                         <label for="leave_balance_{{ $type->id }}" class="block text-sm font-medium text-gray-700">{{ $type->name }}</label>

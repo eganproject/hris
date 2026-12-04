@@ -36,7 +36,7 @@ class LeaveGuard
 
         if ($type && $type->counts_against_balance) {
             $days = (int) $startDate->diffInDays($endDate) + 1;
-            $remaining = app(LeaveBalanceService::class)->remaining($employee, $type, (int) $startDate->year, $exceptId);
+            $remaining = app(LeaveBalanceService::class)->remaining($employee, $type, $startDate, $exceptId);
 
             if ($days > $remaining) {
                 $validator->errors()->add(

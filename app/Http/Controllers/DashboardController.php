@@ -244,7 +244,6 @@ class DashboardController extends Controller
      */
     private function personalData(Employee $employee): array
     {
-        $year = (int) now()->year;
         $employee->loadMissing(['department', 'jobPosition']);
 
         return [
@@ -257,7 +256,7 @@ class DashboardController extends Controller
                 ->get()
                 ->map(fn (LeaveType $type) => [
                     'name' => $type->name,
-                    'remaining' => $this->balances->remaining($employee, $type, $year),
+                    'remaining' => $this->balances->remaining($employee, $type, now()),
                 ]),
             'schedule' => $employee->schedules()
                 ->whereBetween('work_date', [now()->toDateString(), now()->addDays(6)->toDateString()])
@@ -381,7 +380,6 @@ class DashboardController extends Controller
             ->filter(fn (array $item) => $item['count'] > 0)
             ->values();
 
-        $year = (int) now()->year;
         $balances = LeaveType::query()
             ->where('is_active', true)
             ->where('counts_against_balance', true)
@@ -389,7 +387,7 @@ class DashboardController extends Controller
             ->get()
             ->map(fn (LeaveType $type) => [
                 'name' => $type->name,
-                'remaining' => $this->balances->remaining($employee, $type, $year),
+                'remaining' => $this->balances->remaining($employee, $type, now()),
             ]);
 
         return [

@@ -65,7 +65,7 @@ class PengajuanController extends HrController
     public function leaveTypes(): JsonResponse
     {
         $employee = $this->employee();
-        $year = now()->year;
+        $today = now();
 
         return $this->ok(
             LeaveType::query()->where('is_active', true)->orderBy('name')->get()
@@ -76,7 +76,7 @@ class PengajuanController extends HrController
                     'category' => Present::leaveCategory($type),
                     'requires_attachment' => $type->attendance_status === AttendanceStatus::Sick,
                     'counts_against_balance' => $type->counts_against_balance,
-                    'remaining' => $type->counts_against_balance ? $this->balances->remaining($employee, $type, $year) : null,
+                    'remaining' => $type->counts_against_balance ? $this->balances->remaining($employee, $type, $today) : null,
                 ])
                 ->values(),
             200,
@@ -176,29 +176,33 @@ class PengajuanController extends HrController
     private function balanceRows(): array
     {
         $employee = $this->employee();
-        $year = now()->year;
+        $today = now();
 
         return LeaveType::query()
             ->where('is_active', true)
             ->where('counts_against_balance', true)
             ->orderBy('name')
             ->get()
-            ->map(function (LeaveType $type) use ($employee, $year) {
+            ->map(function (LeaveType $type) use ($employee, $today) {
+                $period = $this->balances->period($employee, $today);
                 $pendingDays = LeaveRequest::query()
                     ->where('employee_id', $employee->id)
                     ->where('leave_type_id', $type->id)
                     ->whereIn('status', [LeaveRequestStatus::PendingSupervisor->value, LeaveRequestStatus::PendingHr->value])
-                    ->whereYear('start_date', $year)
+                    ->whereDate('start_date', '>=', $period->start->toDateString())
+                    ->whereDate('start_date', '<=', $period->end->toDateString())
                     ->get()
                     ->sum(fn (LeaveRequest $leave) => $leave->days);
 
                 return [
                     'leave_type_id' => $type->id,
                     'name' => $type->name,
-                    'year' => $year,
-                    'quota' => $this->balances->quota($employee, $type, $year),
-                    'used' => $this->balances->used($employee, $type, $year),
-                    'remaining' => $this->balances->remaining($employee, $type, $year),
+                    'year' => $today->year,
+                    'period_start' => $period->start->toDateString(),
+                    'period_end' => $period->end->toDateString(),
+                    'quota' => $this->balances->quota($employee, $type, $today),
+                    'used' => $this->balances->used($employee, $type, $today),
+                    'remaining' => $this->balances->remaining($employee, $type, $today),
                     'pending_days' => $pendingDays,
                 ];
             })

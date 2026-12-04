@@ -17,6 +17,7 @@ use App\Models\JobPosition;
 use App\Models\LeaveType;
 use App\Models\SchedulePattern;
 use App\Models\User;
+use App\Services\LeaveBalanceService;
 use App\Services\OfficeHoursTransition;
 use App\Services\PunchIngestionService;
 use App\Support\ActivityLogger;
@@ -1097,9 +1098,9 @@ class EmployeeManagementController extends Controller
     }
 
     /**
-     * Store this year's leave quota per leave type. Mirrors the bulk Leave Balances
-     * screen: an explicit row is kept only when it differs from the leave type's
-     * default; matching the default drops any override so the default is inherited.
+     * Simpan kuota cuti periode berjalan per jenis cuti (tahun ini, atau periode
+     * kontrak bila aturan per kontrak aktif). Sama dengan layar Kuota Cuti: baris
+     * khusus hanya disimpan bila berbeda dari default jenis cuti.
      *
      * @param  array<int|string, mixed>  $balances  leaveTypeId => quota
      */
@@ -1109,7 +1110,7 @@ class EmployeeManagementController extends Controller
             return;
         }
 
-        $year = (int) now()->year;
+        $service = app(LeaveBalanceService::class);
 
         $types = LeaveType::query()
             ->where('counts_against_balance', true)
@@ -1125,20 +1126,8 @@ class EmployeeManagementController extends Controller
 
             $default = (int) ($type->default_quota_days ?? 0);
             $entered = ($value === '' || $value === null) ? $default : (int) $value;
-            $entered = max(0, min(365, $entered));
 
-            if ($entered === $default) {
-                $employee->leaveBalances()
-                    ->where(['leave_type_id' => $type->id, 'year' => $year])
-                    ->delete();
-
-                continue;
-            }
-
-            $employee->leaveBalances()->updateOrCreate(
-                ['leave_type_id' => $type->id, 'year' => $year],
-                ['quota_days' => $entered],
-            );
+            $service->setQuota($employee, $type, now(), max(0, min(365, $entered)));
         }
     }
 

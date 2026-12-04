@@ -7,6 +7,7 @@ use App\Models\Employee;
 use App\Models\LeaveBalance;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
+use App\Services\LeaveBalanceService;
 use Illuminate\Support\Collection;
 
 /**
@@ -17,6 +18,20 @@ use Illuminate\Support\Collection;
  */
 class LeaveReport
 {
+    public function __construct(private readonly LeaveBalanceService $balances) {}
+
+    /**
+     * Setelah aturan "reset per kontrak" aktif, kuota & sisa untuk tahun aktivasi dan
+     * sesudahnya mengikuti periode kontrak (lihat LeaveBalanceService), bukan tahun.
+     * Kolom "diambil" tetap per tahun kalender.
+     */
+    private function usesPeriods(int $year): bool
+    {
+        $since = $this->balances->contractModeSince();
+
+        return $since !== null && $year >= $since->year;
+    }
+
     /**
      * @return array{types: Collection<int, LeaveType>, rows: Collection<int, array<string, mixed>>}
      */
@@ -45,10 +60,14 @@ class LeaveReport
         $balancesByEmployee = LeaveBalance::query()
             ->whereIn('employee_id', $employeeIds)
             ->where('year', $year)
+            ->whereNull('period_start')
             ->get()
             ->groupBy('employee_id');
 
-        $rows = $employees->map(function (Employee $employee) use ($types, $approvedByEmployee, $balancesByEmployee) {
+        $periods = $this->usesPeriods($year);
+        $reference = LeaveBalanceService::referenceDate($year);
+
+        $rows = $employees->map(function (Employee $employee) use ($types, $approvedByEmployee, $balancesByEmployee, $periods, $reference) {
             $usedByType = ($approvedByEmployee[$employee->id] ?? collect())
                 ->groupBy('leave_type_id')
                 ->map(fn (Collection $requests) => (int) $requests->sum(fn (LeaveRequest $r) => $r->days));
@@ -67,10 +86,17 @@ class LeaveReport
                     ? (int) ($quotaByType[$type->id]->quota_days ?? $type->default_quota_days ?? 0)
                     : null;
 
+                $remaining = $quota === null ? null : $quota - $used;
+
+                if ($periods && $type->counts_against_balance) {
+                    $quota = $this->balances->quota($employee, $type, $reference);
+                    $remaining = $quota - $this->balances->approvedUsed($employee, $type, $reference);
+                }
+
                 $cells[$type->id] = [
                     'used' => $used,
                     'quota' => $quota,
-                    'remaining' => $quota === null ? null : $quota - $used,
+                    'remaining' => $remaining,
                 ];
             }
 
@@ -111,7 +137,11 @@ class LeaveReport
         $overrides = LeaveBalance::query()
             ->where('employee_id', $employee->id)
             ->where('year', $year)
+            ->whereNull('period_start')
             ->pluck('quota_days', 'leave_type_id');
+
+        $periods = $this->usesPeriods($year);
+        $reference = LeaveBalanceService::referenceDate($year);
 
         // Jenis berkuota selalu tampil — sisa yang masih utuh pun informasi. Jenis
         // lain hanya bila memang pernah diajukan pada tahun itu.
@@ -124,12 +154,20 @@ class LeaveReport
 
         $days = fn (Collection $rows): int => (int) $rows->sum(fn (LeaveRequest $r) => $r->days);
 
-        $balances = $types->map(function (LeaveType $type) use ($requests, $overrides, $days) {
+        $balances = $types->map(function (LeaveType $type) use ($employee, $requests, $overrides, $days, $periods, $reference) {
             $ofType = $requests->where('leave_type_id', $type->id);
             $used = $days($ofType->filter(fn (LeaveRequest $r) => $r->status === LeaveRequestStatus::Approved));
             $quota = $type->counts_against_balance
                 ? (int) ($overrides[$type->id] ?? $type->default_quota_days ?? 0)
                 : null;
+
+            $period = null;
+
+            if ($periods && $type->counts_against_balance) {
+                $period = $this->balances->period($employee, $reference);
+                $quota = $this->balances->quota($employee, $type, $reference);
+                $used = $this->balances->approvedUsed($employee, $type, $reference);
+            }
 
             return [
                 'type' => $type,
@@ -137,6 +175,7 @@ class LeaveReport
                 'used' => $used,
                 'pending' => $days($ofType->filter(fn (LeaveRequest $r) => $r->status->isPending())),
                 'remaining' => $quota === null ? null : $quota - $used,
+                'period' => $period,
             ];
         })->values();
 
@@ -148,6 +187,30 @@ class LeaveReport
             ->all();
 
         $remainingAfter = [];
+
+        if ($periods) {
+            // Per periode kontrak: sisa = kuota periode cuti itu dikurangi cuti
+            // disetujui dalam periode yang sama, sampai dan termasuk baris ini.
+            $requests
+                ->filter(fn (LeaveRequest $r) => $r->status === LeaveRequestStatus::Approved && isset($running[$r->leave_type_id]))
+                ->each(function (LeaveRequest $r) use ($employee, &$remainingAfter) {
+                    $period = $this->balances->period($employee, $r->start_date);
+                    $before = LeaveRequest::query()
+                        ->where('employee_id', $employee->id)
+                        ->where('leave_type_id', $r->leave_type_id)
+                        ->where('status', LeaveRequestStatus::Approved->value)
+                        ->whereDate('start_date', '>=', $period->start->toDateString())
+                        ->where(fn ($q) => $q
+                            ->whereDate('start_date', '<', $r->start_date->toDateString())
+                            ->orWhere(fn ($q) => $q->whereDate('start_date', $r->start_date->toDateString())->where('id', '<=', $r->id)))
+                        ->get()
+                        ->sum(fn (LeaveRequest $x) => $x->days);
+
+                    $remainingAfter[$r->id] = $this->balances->quota($employee, $r->leaveType, $r->start_date) - (int) $before;
+                });
+
+            return ['requests' => $requests, 'balances' => $balances, 'remainingAfter' => $remainingAfter];
+        }
 
         $requests
             ->filter(fn (LeaveRequest $r) => $r->status === LeaveRequestStatus::Approved && isset($running[$r->leave_type_id]))
