@@ -7,6 +7,7 @@ use App\Models\Employee;
 use App\Models\LeaveBalance;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
+use App\Services\LeaveBalanceService;
 use Illuminate\Support\Collection;
 
 /**
@@ -17,6 +18,19 @@ use Illuminate\Support\Collection;
  */
 class LeaveReport
 {
+    public function __construct(private readonly LeaveBalanceService $balances) {}
+
+    /**
+     * Setelah saldo manual aktif, kuota & sisa untuk tahun aktivasi dan sesudahnya
+     * diambil dari buku saldo (tanpa reset tahunan). Kolom "diambil" tetap per tahun.
+     */
+    private function manualFor(int $year): bool
+    {
+        $since = $this->balances->manualSince();
+
+        return $since !== null && $year >= $since->year;
+    }
+
     /**
      * @return array{types: Collection<int, LeaveType>, rows: Collection<int, array<string, mixed>>}
      */
@@ -48,7 +62,9 @@ class LeaveReport
             ->get()
             ->groupBy('employee_id');
 
-        $rows = $employees->map(function (Employee $employee) use ($types, $approvedByEmployee, $balancesByEmployee) {
+        $manual = $this->manualFor($year);
+
+        $rows = $employees->map(function (Employee $employee) use ($types, $approvedByEmployee, $balancesByEmployee, $manual, $year) {
             $usedByType = ($approvedByEmployee[$employee->id] ?? collect())
                 ->groupBy('leave_type_id')
                 ->map(fn (Collection $requests) => (int) $requests->sum(fn (LeaveRequest $r) => $r->days));
@@ -67,10 +83,17 @@ class LeaveReport
                     ? (int) ($quotaByType[$type->id]->quota_days ?? $type->default_quota_days ?? 0)
                     : null;
 
+                $remaining = $quota === null ? null : $quota - $used;
+
+                if ($manual && $type->counts_against_balance) {
+                    $quota = $this->balances->quota($employee, $type, $year);
+                    $remaining = $quota - $this->balances->approvedUsed($employee, $type, $year);
+                }
+
                 $cells[$type->id] = [
                     'used' => $used,
                     'quota' => $quota,
-                    'remaining' => $quota === null ? null : $quota - $used,
+                    'remaining' => $remaining,
                 ];
             }
 
@@ -113,6 +136,8 @@ class LeaveReport
             ->where('year', $year)
             ->pluck('quota_days', 'leave_type_id');
 
+        $manual = $this->manualFor($year);
+
         // Jenis berkuota selalu tampil — sisa yang masih utuh pun informasi. Jenis
         // lain hanya bila memang pernah diajukan pada tahun itu.
         $types = LeaveType::query()
@@ -124,19 +149,28 @@ class LeaveReport
 
         $days = fn (Collection $rows): int => (int) $rows->sum(fn (LeaveRequest $r) => $r->days);
 
-        $balances = $types->map(function (LeaveType $type) use ($requests, $overrides, $days) {
+        $balances = $types->map(function (LeaveType $type) use ($employee, $requests, $overrides, $days, $manual, $year) {
             $ofType = $requests->where('leave_type_id', $type->id);
             $used = $days($ofType->filter(fn (LeaveRequest $r) => $r->status === LeaveRequestStatus::Approved));
             $quota = $type->counts_against_balance
                 ? (int) ($overrides[$type->id] ?? $type->default_quota_days ?? 0)
                 : null;
 
+            $remaining = $quota === null ? null : $quota - $used;
+
+            if ($manual && $type->counts_against_balance) {
+                // Saldo manual: sisa = buku saldo dikurangi semua cuti disetujui sejak
+                // aktivasi, bukan hanya tahun ini.
+                $quota = $this->balances->quota($employee, $type, $year);
+                $remaining = $quota - $this->balances->approvedUsed($employee, $type, $year);
+            }
+
             return [
                 'type' => $type,
                 'quota' => $quota,
                 'used' => $used,
                 'pending' => $days($ofType->filter(fn (LeaveRequest $r) => $r->status->isPending())),
-                'remaining' => $quota === null ? null : $quota - $used,
+                'remaining' => $remaining,
             ];
         })->values();
 
@@ -148,6 +182,31 @@ class LeaveReport
             ->all();
 
         $remainingAfter = [];
+
+        if ($manual) {
+            // Buku saldo tanpa reset: sisa setelah tiap cuti = saldo dikurangi cuti
+            // disetujui sejak aktivasi, sampai dan termasuk baris ini.
+            $since = $this->balances->period($year)->start->toDateString();
+
+            $requests
+                ->filter(fn (LeaveRequest $r) => $r->status === LeaveRequestStatus::Approved && isset($running[$r->leave_type_id]))
+                ->each(function (LeaveRequest $r) use ($employee, $since, $running, &$remainingAfter) {
+                    $before = LeaveRequest::query()
+                        ->where('employee_id', $employee->id)
+                        ->where('leave_type_id', $r->leave_type_id)
+                        ->where('status', LeaveRequestStatus::Approved->value)
+                        ->whereDate('start_date', '>=', $since)
+                        ->where(fn ($q) => $q
+                            ->whereDate('start_date', '<', $r->start_date->toDateString())
+                            ->orWhere(fn ($q) => $q->whereDate('start_date', $r->start_date->toDateString())->where('id', '<=', $r->id)))
+                        ->get()
+                        ->sum(fn (LeaveRequest $x) => $x->days);
+
+                    $remainingAfter[$r->id] = $running[$r->leave_type_id] - (int) $before;
+                });
+
+            return ['requests' => $requests, 'balances' => $balances, 'remainingAfter' => $remainingAfter];
+        }
 
         $requests
             ->filter(fn (LeaveRequest $r) => $r->status === LeaveRequestStatus::Approved && isset($running[$r->leave_type_id]))

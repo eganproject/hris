@@ -17,6 +17,7 @@ use App\Models\JobPosition;
 use App\Models\LeaveType;
 use App\Models\SchedulePattern;
 use App\Models\User;
+use App\Services\LeaveBalanceService;
 use App\Services\OfficeHoursTransition;
 use App\Services\PunchIngestionService;
 use App\Support\ActivityLogger;
@@ -191,7 +192,7 @@ class EmployeeManagementController extends Controller
             $this->syncContractDocument($contract, $request->file('contract_document'));
             $this->syncLoginAccount($request, $employee);
             $this->syncMachinePins($employee, $request->validated('machine_pins', []));
-            $this->syncLeaveBalances($employee, $request->input('leave_balance', []));
+            $this->syncLeaveBalances($employee, $request->input('leave_balance', []), $request->input('leave_balance_original', []));
 
             $employee->recordEvent('joined', 'Bergabung sebagai karyawan.', $employee->join_date);
             $employee->recordEvent(
@@ -409,7 +410,7 @@ class EmployeeManagementController extends Controller
 
             $this->syncLoginAccount($request, $employee);
             $this->syncMachinePins($employee, $request->validated('machine_pins', []));
-            $this->syncLeaveBalances($employee, $request->input('leave_balance', []));
+            $this->syncLeaveBalances($employee, $request->input('leave_balance', []), $request->input('leave_balance_original', []));
 
             // Status set to Nonaktif: process the exit here (record reason/date and
             // close the current contract) so the user stays on the edit form.
@@ -1097,19 +1098,23 @@ class EmployeeManagementController extends Controller
     }
 
     /**
-     * Store this year's leave quota per leave type. Mirrors the bulk Leave Balances
-     * screen: an explicit row is kept only when it differs from the leave type's
-     * default; matching the default drops any override so the default is inherited.
+     * Simpan kuota cuti tahun ini per jenis cuti. Sama dengan layar Kuota Cuti: baris
+     * khusus hanya disimpan bila berbeda dari default jenis cuti, dan hanya kolom yang
+     * angkanya diubah dari saat formulir dibuka.
+     *
+     * Tidak menyimpan apa pun saat saldo manual aktif (saldo diubah lewat Kuota Cuti,
+     * dengan keterangan), atau bila karyawan ini adalah pengguna itu sendiri.
      *
      * @param  array<int|string, mixed>  $balances  leaveTypeId => quota
+     * @param  array<int|string, mixed>  $originals  leaveTypeId => quota saat formulir dibuka
      */
-    private function syncLeaveBalances(Employee $employee, array $balances): void
+    private function syncLeaveBalances(Employee $employee, array $balances, array $originals = []): void
     {
-        if ($balances === []) {
+        $service = app(LeaveBalanceService::class);
+
+        if ($balances === [] || $service->manualActive() || auth()->user()?->employee?->id === $employee->id) {
             return;
         }
-
-        $year = (int) now()->year;
 
         $types = LeaveType::query()
             ->where('counts_against_balance', true)
@@ -1125,20 +1130,12 @@ class EmployeeManagementController extends Controller
 
             $default = (int) ($type->default_quota_days ?? 0);
             $entered = ($value === '' || $value === null) ? $default : (int) $value;
-            $entered = max(0, min(365, $entered));
 
-            if ($entered === $default) {
-                $employee->leaveBalances()
-                    ->where(['leave_type_id' => $type->id, 'year' => $year])
-                    ->delete();
-
+            if (array_key_exists($typeId, $originals) && (string) $originals[$typeId] === (string) $entered) {
                 continue;
             }
 
-            $employee->leaveBalances()->updateOrCreate(
-                ['leave_type_id' => $type->id, 'year' => $year],
-                ['quota_days' => $entered],
-            );
+            $service->setYearQuota($employee, $type, (int) now()->year, max(0, min(365, $entered)));
         }
     }
 

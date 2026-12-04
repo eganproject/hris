@@ -362,36 +362,59 @@
 
     <section class="rounded-lg border border-gray-200 bg-white p-6 shadow-sm" role="tabpanel" data-stepper-panel="3" hidden>
         <h2 class="text-base font-semibold text-gray-950">Saldo Cuti</h2>
-        <p class="mt-1 text-sm text-gray-500">Kuota cuti untuk tahun {{ now()->year }}. Kosongkan sebuah kolom untuk memakai kuota default jenis cuti tersebut.</p>
         @php
-            $leaveYear = now()->year;
-            $balanceOverrides = $employee->exists
-                ? $employee->leaveBalances->where('year', $leaveYear)->keyBy('leave_type_id')
-                : collect();
+            $leaveService = app(\App\Services\LeaveBalanceService::class);
+            $leaveManual = $leaveService->manualActive();
+            $leaveYear = (int) now()->year;
+            $leaveIsSelf = $employee->exists && auth()->user()?->employee?->id === $employee->id;
         @endphp
+        <p class="mt-1 text-sm text-gray-500">
+            @if ($leaveManual)
+                Sisa saldo cuti saat ini. Saldo tidak reset otomatis; tambah atau kurangi lewat menu <span class="font-medium">Kuota Cuti</span>.
+            @elseif ($leaveIsSelf)
+                Kuota cuti Anda sendiri tidak bisa diubah dari akun Anda.
+            @else
+                Kuota cuti untuk tahun {{ $leaveYear }}. Kosongkan sebuah kolom untuk memakai kuota default jenis cuti tersebut.
+            @endif
+        </p>
         @if ($leaveTypes->isEmpty())
             <div class="mt-4 rounded-md border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm text-gray-500">
                 Belum ada jenis cuti yang memakai kuota. Tambahkan lebih dulu di menu <span class="font-medium">Jenis Cuti</span>.
+            </div>
+        @elseif ($leaveManual)
+            <div class="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                @foreach ($leaveTypes as $type)
+                    <div class="rounded-md border border-gray-200 bg-gray-50 px-4 py-3">
+                        <p class="text-sm font-medium text-gray-700">{{ $type->name }}</p>
+                        <p class="mt-1 text-2xl font-semibold text-gray-950">{{ $employee->exists ? $leaveService->remaining($employee, $type, now()) : 0 }} <span class="text-sm font-normal text-gray-500">hari</span></p>
+                    </div>
+                @endforeach
             </div>
         @else
             <div class="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
                 @foreach ($leaveTypes as $type)
                     @php
                         $default = (int) ($type->default_quota_days ?? 0);
-                        $current = old("leave_balance.{$type->id}", optional($balanceOverrides->get($type->id))->quota_days ?? $default);
+                        $stored = $employee->exists ? $leaveService->yearQuota($employee, $type, $leaveYear) : $default;
+                        $original = old("leave_balance_original.{$type->id}", $stored);
+                        $current = old("leave_balance.{$type->id}", $stored);
                     @endphp
                     <div>
                         <label for="leave_balance_{{ $type->id }}" class="block text-sm font-medium text-gray-700">{{ $type->name }}</label>
                         <div class="mt-2 flex items-center gap-2">
-                            <input id="leave_balance_{{ $type->id }}" name="leave_balance[{{ $type->id }}]" type="number" min="0" max="365" inputmode="numeric" value="{{ $current }}" class="block w-full rounded-md border border-gray-300 px-3 py-2.5 text-sm shadow-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/20">
+                            <input id="leave_balance_{{ $type->id }}" name="leave_balance[{{ $type->id }}]" type="number" min="0" max="365" inputmode="numeric" value="{{ $current }}" @disabled($leaveIsSelf) class="block w-full rounded-md border border-gray-300 px-3 py-2.5 text-sm shadow-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/20">
                             <span class="shrink-0 text-sm text-gray-500">hari</span>
                         </div>
+                        {{-- Angka saat formulir dibuka: kuota hanya disimpan bila diubah, supaya
+                             menyimpan data karyawan lain (mis. no. HP) tidak menimpa kuota yang
+                             baru diubah orang lain. --}}
+                        <input type="hidden" name="leave_balance_original[{{ $type->id }}]" value="{{ $original }}">
                         <p class="mt-1.5 text-xs text-gray-400">Default: {{ $default }} hari / tahun.</p>
                         @error("leave_balance.{$type->id}")<p class="mt-2 text-sm text-red-600">{{ $message }}</p>@enderror
                     </div>
                 @endforeach
             </div>
-            <p class="mt-4 text-xs text-gray-400">Kuota per tahun lainnya dapat dikelola massal di menu <span class="font-medium">Kuota Cuti</span>.</p>
+            <p class="mt-4 text-xs text-gray-400">Kuota per tahun lainnya dapat dikelola di menu <span class="font-medium">Kuota Cuti</span>.</p>
         @endif
     </section>
 

@@ -18,8 +18,7 @@ class MyLeaveController extends Controller
     public function __construct(
         private readonly LeaveWorkflow $workflow,
         private readonly LeaveBalanceService $balances,
-    ) {
-    }
+    ) {}
 
     public function index(): View
     {
@@ -136,7 +135,7 @@ class MyLeaveController extends Controller
      */
     private function balances(Employee $employee): array
     {
-        $year = now()->year;
+        $today = now();
 
         return LeaveType::query()
             ->where('is_active', true)
@@ -145,9 +144,9 @@ class MyLeaveController extends Controller
             ->get()
             ->map(fn (LeaveType $type) => [
                 'type' => $type,
-                'quota' => $this->balances->quota($employee, $type, $year),
-                'used' => $this->balances->used($employee, $type, $year),
-                'remaining' => $this->balances->remaining($employee, $type, $year),
+                'quota' => $this->balances->quota($employee, $type, $today),
+                'used' => $this->balances->used($employee, $type, $today),
+                'remaining' => $this->balances->remaining($employee, $type, $today),
             ])
             ->all();
     }

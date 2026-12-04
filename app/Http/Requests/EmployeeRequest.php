@@ -138,6 +138,7 @@ class EmployeeRequest extends FormRequest
             'login_role_id' => ['nullable', 'integer', Rule::exists('roles', 'id')->where('guard_name', 'web')],
             'leave_balance' => ['nullable', 'array'],
             'leave_balance.*' => ['nullable', 'integer', 'min:0', 'max:365'],
+            'leave_balance_original' => ['nullable', 'array'],
         ];
     }
 

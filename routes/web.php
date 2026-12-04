@@ -1,8 +1,10 @@
 <?php
 
 use App\Http\Controllers\AccessControlController;
-use App\Http\Controllers\AnnouncementController;
 use App\Http\Controllers\ActivityLogController;
+use App\Http\Controllers\AnnouncementController;
+use App\Http\Controllers\AppDownloadController;
+use App\Http\Controllers\AppReleaseController;
 use App\Http\Controllers\AssetAssignmentController;
 use App\Http\Controllers\AssetCategoryController;
 use App\Http\Controllers\AssetController;
@@ -29,8 +31,8 @@ use App\Http\Controllers\LeaveAttachmentController;
 use App\Http\Controllers\LeaveBalanceController;
 use App\Http\Controllers\LeaveController;
 use App\Http\Controllers\LeaveTypeController;
-use App\Http\Controllers\MyAssetController;
 use App\Http\Controllers\MobileAttendanceController;
+use App\Http\Controllers\MyAssetController;
 use App\Http\Controllers\MyAttendanceController;
 use App\Http\Controllers\MyLeaveController;
 use App\Http\Controllers\MyOvertimeController;
@@ -47,8 +49,6 @@ use App\Http\Controllers\ScheduleController;
 use App\Http\Controllers\SchedulePatternController;
 use App\Http\Controllers\SearchController;
 use App\Http\Controllers\SettingsController;
-use App\Http\Controllers\AppDownloadController;
-use App\Http\Controllers\AppReleaseController;
 use App\Http\Controllers\ShiftController;
 use App\Http\Controllers\ShiftSwapAttachmentController;
 use App\Http\Controllers\ShiftSwapController;
@@ -467,6 +467,11 @@ Route::middleware('auth')->group(function () {
         Route::post('leave-types', [LeaveTypeController::class, 'store'])->middleware('permission:leave-types.create')->name('leave-types.store');
         Route::get('leave-balances', [LeaveBalanceController::class, 'index'])->middleware('permission:leave-balances.view')->name('leave-balances.index');
         Route::put('leave-balances', [LeaveBalanceController::class, 'update'])->middleware('permission:leave-balances.update')->name('leave-balances.update');
+        Route::get('leave-balances/rule', [LeaveBalanceController::class, 'rule'])->middleware('permission:leave-balances.view')->name('leave-balances.rule');
+        Route::post('leave-balances/rule', [LeaveBalanceController::class, 'activate'])->middleware('permission:leave-balances.update')->name('leave-balances.rule.activate');
+        Route::delete('leave-balances/rule', [LeaveBalanceController::class, 'deactivate'])->middleware('permission:leave-balances.update')->name('leave-balances.rule.deactivate');
+        Route::get('leave-balances/employees/{employee}', [LeaveBalanceController::class, 'history'])->middleware('permission:leave-balances.view')->name('leave-balances.history');
+        Route::post('leave-balances/employees/{employee}/adjust', [LeaveBalanceController::class, 'adjust'])->middleware('permission:leave-balances.update')->name('leave-balances.adjust');
         Route::get('leave-types/{leaveType}/edit', [LeaveTypeController::class, 'edit'])->middleware('permission:leave-types.update')->name('leave-types.edit');
         Route::put('leave-types/{leaveType}', [LeaveTypeController::class, 'update'])->middleware('permission:leave-types.update')->name('leave-types.update');
         Route::delete('leave-types/{leaveType}', [LeaveTypeController::class, 'destroy'])->middleware('permission:leave-types.delete')->name('leave-types.destroy');
