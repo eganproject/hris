@@ -203,7 +203,7 @@ test('quota edits in contract mode belong to the running period and leave old ro
     cpActivate('2026-12-04');
 
     $this->actingAs(cpAdmin())
-        ->put('/attendance/leave-balances', ['quota' => [$employee->id => [$type->id => 15]]])
+        ->put('/attendance/leave-balances', ['employee_id' => $employee->id, 'quota' => [$employee->id => [$type->id => 15]]])
         ->assertRedirect();
 
     expect(LeaveBalance::query()->where('year', 2026)->whereNull('period_start')->value('quota_days'))->toBe(8)
@@ -235,4 +235,26 @@ test('the preview page shows the next reset and activation stores only the date'
 
     $this->actingAs($admin)->delete('/attendance/leave-balances/period')->assertRedirect();
     expect(cpService()->contractModeActive())->toBeFalse();
+});
+
+test('saving quota touches only the one employee whose row was saved', function () {
+    Carbon::setTestNow('2026-12-04');
+    $type = cpType();
+    $saved = cpEmployee('Disimpan');
+    $other = cpEmployee('Tersentuh');
+
+    $this->actingAs(cpAdmin())
+        ->put('/attendance/leave-balances', ['employee_id' => $saved->id, 'quota' => [
+            $saved->id => [$type->id => 15],
+            $other->id => [$type->id => 1],
+        ]])
+        ->assertRedirect()
+        ->assertSessionHas('status', 'Kuota cuti Disimpan berhasil disimpan.');
+
+    expect(cpService()->quota($saved, $type, now()))->toBe(15)
+        ->and(cpService()->quota($other, $type, now()))->toBe(12);
+
+    $this->actingAs(cpAdmin())
+        ->put('/attendance/leave-balances', ['quota' => [$other->id => [$type->id => 1]]])
+        ->assertNotFound();
 });

@@ -53,9 +53,10 @@
                 Belum ada jenis cuti yang "memakai kuota". <a href="{{ route('attendance.leave-types.index') }}" class="font-medium underline">Atur jenis cuti</a> dulu.
             </div>
         @else
-            <form id="leave-balance-form" method="POST" action="{{ route('attendance.leave-balances.update', ['year' => $year, 'branch_id' => $branchId, 'department_id' => $departmentId]) }}">
-                @csrf
-                @method('PUT')
+            {{-- Simpan per karyawan: tiap baris punya form sendiri (input menempel lewat
+                 atribut form=""), dan tombolnya baru aktif setelah angka di baris itu
+                 diubah. Tidak ada simpan massal, jadi angka yang tidak sengaja tersentuh
+                 di baris lain tidak ikut tersimpan. --}}
                 <section class="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
                     <div class="overflow-x-auto">
                         <table class="data-table">
@@ -65,11 +66,12 @@
                                     @foreach ($types as $type)
                                         <th class="text-center">{{ $type->name }}<br><span class="text-[10px] font-normal normal-case text-gray-400">default {{ $type->default_quota_days ?? 0 }} hari</span></th>
                                     @endforeach
+                                    <th class="text-right">Aksi</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 @forelse ($employees as $employee)
-                                    <tr>
+                                    <tr data-quota-row>
                                         <td>
                                             <p class="font-medium text-gray-950">{{ $employee->full_name }}</p>
                                             <p class="mt-0.5 text-xs text-gray-500">{{ $employee->employee_number }} · {{ $employee->department?->name ?? '—' }}</p>
@@ -83,12 +85,17 @@
                                                 $value = $cells[$employee->id][$type->id]['value'];
                                             @endphp
                                             <td class="text-center">
-                                                <input type="number" min="0" max="365" name="quota[{{ $employee->id }}][{{ $type->id }}]" value="{{ $value }}" class="w-20 rounded-md border px-2 py-1.5 text-center text-sm shadow-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 {{ $override ? 'border-primary/40 bg-primary-soft' : 'border-gray-300' }}" title="{{ $override ? 'Kuota khusus' : 'Mengikuti default' }}">
+                                                <input type="number" min="0" max="365" form="quota-form-{{ $employee->id }}" data-quota-input data-original="{{ $value }}" name="quota[{{ $employee->id }}][{{ $type->id }}]" value="{{ $value }}" class="w-20 rounded-md border px-2 py-1.5 text-center text-sm shadow-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 {{ $override ? 'border-primary/40 bg-primary-soft' : 'border-gray-300' }}" title="{{ $override ? 'Kuota khusus' : 'Mengikuti default' }}">
                                             </td>
                                         @endforeach
+                                        <td class="text-right">
+                                            @can('leave-balances.update')
+                                                <button type="submit" form="quota-form-{{ $employee->id }}" data-quota-save disabled class="rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50">Simpan</button>
+                                            @endcan
+                                        </td>
                                     </tr>
                                 @empty
-                                    <tr><td colspan="{{ $types->count() + 1 }}" class="cell-empty">Tidak ada karyawan pada filter ini.</td></tr>
+                                    <tr><td colspan="{{ $types->count() + 2 }}" class="cell-empty">Tidak ada karyawan pada filter ini.</td></tr>
                                 @endforelse
                             </tbody>
                         </table>
@@ -116,12 +123,29 @@
                 </section>
 
                 @if ($employees->isNotEmpty())
-                    <div class="mt-4 flex items-center justify-between gap-4">
-                        <p class="text-xs text-gray-400">Kolom ber-latar menandai kuota khusus (berbeda dari default).</p>
-                        <button type="submit" class="rounded-md bg-primary px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-primary-hover">Simpan Kuota</button>
-                    </div>
+                    <p class="mt-4 text-xs text-gray-400">Kolom ber-latar menandai kuota khusus (berbeda dari default). Tombol Simpan di tiap baris aktif setelah angka di baris itu diubah, dan hanya menyimpan karyawan tersebut.</p>
                 @endif
-            </form>
+
+            @foreach ($employees as $employee)
+                <form id="quota-form-{{ $employee->id }}" method="POST" action="{{ route('attendance.leave-balances.update', array_filter(['year' => $year, 'branch_id' => $branchId, 'department_id' => $departmentId, 'per_page' => $perPage, 'page' => $employees->currentPage() > 1 ? $employees->currentPage() : null])) }}" data-confirm-message="Simpan kuota cuti {{ $employee->full_name }}?" data-confirm-approve="Ya, simpan">
+                    @csrf
+                    @method('PUT')
+                    <input type="hidden" name="employee_id" value="{{ $employee->id }}">
+                </form>
+            @endforeach
+            <script>
+                document.querySelectorAll('[data-quota-row]').forEach((row) => {
+                    const inputs = [...row.querySelectorAll('[data-quota-input]')];
+                    const button = row.querySelector('[data-quota-save]');
+                    const sync = () => {
+                        if (button) {
+                            button.disabled = ! inputs.some((input) => input.value !== input.dataset.original);
+                        }
+                    };
+                    inputs.forEach((input) => input.addEventListener('input', sync));
+                    sync();
+                });
+            </script>
             <form id="balance-per-page-form" method="GET" action="{{ route('attendance.leave-balances.index') }}"></form>
         @endif
     </div>

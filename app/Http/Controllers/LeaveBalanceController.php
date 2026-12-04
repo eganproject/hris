@@ -88,37 +88,30 @@ class LeaveBalanceController extends Controller
 
         $types = $this->quotaTypes(activeOnly: false)->keyBy('id');
 
-        /** @var array<int, array<int, mixed>> $quota */
-        $quota = $request->input('quota', []);
+        // Disimpan per karyawan: hanya baris employee_id yang diproses, walau
+        // permintaan membawa angka karyawan lain.
+        $employeeId = $request->integer('employee_id');
+        abort_unless($employeeId && in_array($employeeId, $allowed, true), 404);
+        $employee = Employee::query()->findOrFail($employeeId);
 
-        foreach ($quota as $employeeId => $perType) {
-            if (! in_array((int) $employeeId, $allowed, true)) {
+        $perType = $request->input("quota.{$employeeId}", []);
+
+        foreach ((array) $perType as $typeId => $value) {
+            $type = $types->get((int) $typeId);
+
+            if (! $type) {
                 continue;
             }
 
-            $employee = Employee::query()->find((int) $employeeId);
+            $default = (int) ($type->default_quota_days ?? 0);
+            $entered = $value === '' || $value === null ? $default : (int) $value;
 
-            if (! $employee) {
-                continue;
-            }
-
-            foreach ((array) $perType as $typeId => $value) {
-                $type = $types->get((int) $typeId);
-
-                if (! $type) {
-                    continue;
-                }
-
-                $default = (int) ($type->default_quota_days ?? 0);
-                $entered = $value === '' || $value === null ? $default : (int) $value;
-
-                $this->balances->setQuota($employee, $type, $at, max(0, min(365, $entered)));
-            }
+            $this->balances->setQuota($employee, $type, $at, max(0, min(365, $entered)));
         }
 
         return redirect()
-            ->route('attendance.leave-balances.index', $request->only('year', 'branch_id', 'department_id'))
-            ->with('status', 'Kuota cuti berhasil disimpan.');
+            ->route('attendance.leave-balances.index', $request->only('year', 'branch_id', 'department_id', 'per_page', 'page'))
+            ->with('status', "Kuota cuti {$employee->full_name} berhasil disimpan.");
     }
 
     /**
