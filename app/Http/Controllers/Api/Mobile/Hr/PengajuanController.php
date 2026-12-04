@@ -184,13 +184,13 @@ class PengajuanController extends HrController
             ->orderBy('name')
             ->get()
             ->map(function (LeaveType $type) use ($employee, $today) {
-                $period = $this->balances->period($employee, $today);
+                $period = $this->balances->period($today);
                 $pendingDays = LeaveRequest::query()
                     ->where('employee_id', $employee->id)
                     ->where('leave_type_id', $type->id)
                     ->whereIn('status', [LeaveRequestStatus::PendingSupervisor->value, LeaveRequestStatus::PendingHr->value])
                     ->whereDate('start_date', '>=', $period->start->toDateString())
-                    ->whereDate('start_date', '<=', $period->end->toDateString())
+                    ->when($period->end, fn ($q) => $q->whereDate('start_date', '<=', $period->end->toDateString()))
                     ->get()
                     ->sum(fn (LeaveRequest $leave) => $leave->days);
 
@@ -198,8 +198,6 @@ class PengajuanController extends HrController
                     'leave_type_id' => $type->id,
                     'name' => $type->name,
                     'year' => $today->year,
-                    'period_start' => $period->start->toDateString(),
-                    'period_end' => $period->end->toDateString(),
                     'quota' => $this->balances->quota($employee, $type, $today),
                     'used' => $this->balances->used($employee, $type, $today),
                     'remaining' => $this->balances->remaining($employee, $type, $today),

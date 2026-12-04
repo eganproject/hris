@@ -12,7 +12,6 @@ class LeaveBalance extends Model
         'employee_id',
         'leave_type_id',
         'year',
-        'period_start',
         'quota_days',
     ];
 
@@ -20,7 +19,6 @@ class LeaveBalance extends Model
     {
         return [
             'year' => 'integer',
-            'period_start' => 'date',
             'quota_days' => 'integer',
         ];
     }

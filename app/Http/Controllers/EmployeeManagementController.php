@@ -1098,22 +1098,23 @@ class EmployeeManagementController extends Controller
     }
 
     /**
-     * Simpan kuota cuti periode berjalan per jenis cuti (tahun ini, atau periode
-     * kontrak bila aturan per kontrak aktif). Sama dengan layar Kuota Cuti: baris
-     * khusus hanya disimpan bila berbeda dari default jenis cuti.
+     * Simpan kuota cuti tahun ini per jenis cuti. Sama dengan layar Kuota Cuti: baris
+     * khusus hanya disimpan bila berbeda dari default jenis cuti, dan hanya kolom yang
+     * angkanya diubah dari saat formulir dibuka.
      *
-     * Hanya kolom yang angkanya diubah dari saat formulir dibuka yang disimpan.
+     * Tidak menyimpan apa pun saat saldo manual aktif (saldo diubah lewat Kuota Cuti,
+     * dengan keterangan), atau bila karyawan ini adalah pengguna itu sendiri.
      *
      * @param  array<int|string, mixed>  $balances  leaveTypeId => quota
      * @param  array<int|string, mixed>  $originals  leaveTypeId => quota saat formulir dibuka
      */
     private function syncLeaveBalances(Employee $employee, array $balances, array $originals = []): void
     {
-        if ($balances === []) {
+        $service = app(LeaveBalanceService::class);
+
+        if ($balances === [] || $service->manualActive() || auth()->user()?->employee?->id === $employee->id) {
             return;
         }
-
-        $service = app(LeaveBalanceService::class);
 
         $types = LeaveType::query()
             ->where('counts_against_balance', true)
@@ -1134,7 +1135,7 @@ class EmployeeManagementController extends Controller
                 continue;
             }
 
-            $service->setQuota($employee, $type, now(), max(0, min(365, $entered)));
+            $service->setYearQuota($employee, $type, (int) now()->year, max(0, min(365, $entered)));
         }
     }
 

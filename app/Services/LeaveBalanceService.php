@@ -4,79 +4,51 @@ namespace App\Services;
 
 use App\Enums\LeaveRequestStatus;
 use App\Models\Employee;
-use App\Models\EmployeeContract;
 use App\Models\LeaveBalance;
+use App\Models\LeaveBalanceEntry;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
 use App\Models\Setting;
+use App\Models\User;
 use App\Support\LeavePeriod;
 use Carbon\CarbonImmutable;
 use DateTimeInterface;
-use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Saldo cuti per karyawan per jenis cuti.
  *
- * Saldo dihitung per PERIODE (lihat LeavePeriod). Selama aturan "reset per kontrak"
- * belum diaktifkan, periodenya selalu tahun kalender — persis perilaku lama. Setelah
- * diaktifkan pada tanggal X:
+ * Dua aturan:
  *
- *  - tahun-tahun sebelum tahun X tetap per tahun kalender;
- *  - periode yang sedang berjalan saat X diperpanjang dari 1 Januari tahun X sampai
- *    reset kontrak berikutnya, dengan kuota tahun X — jadi angka sisa hari itu tidak
- *    berubah (kecuali cuti tahun depan yang sudah terlanjur diajukan, yang kini ikut
- *    periode ini);
- *  - sesudahnya, saldo kembali penuh tiap 12 bulan sejak tanggal mulai kontrak dan
- *    setiap kali kontrak baru/perpanjangan dimulai.
+ *  - Per tahun kalender (bawaan, perilaku lama): jatah = kuota tahun itu (kuota
+ *    khusus karyawan, else default jenis cuti), terpakai = cuti yang mulai tahun itu.
  *
- * Tidak ada baris data lama yang diubah oleh aktivasi; yang disimpan hanya tanggal X.
+ *  - Saldo manual (setelah diaktifkan pada tanggal X): TIDAK ada reset otomatis.
+ *    Jatah = jumlah baris buku saldo (leave_balance_entries): saldo awal = kuota tahun
+ *    X saat aktivasi, ditambah/dikurangi HR sesudahnya. Terpakai = semua cuti yang
+ *    mulai sejak 1 Januari tahun X. Jadi angka sisa saat aktivasi tidak berubah, dan
+ *    sesudahnya saldo hanya bertambah bila HR menambahkannya. Tahun-tahun sebelum
+ *    tahun X tetap dihitung per tahun kalender.
  */
 class LeaveBalanceService
 {
-    public const SETTING_CONTRACT_SINCE = 'leave.contract_period_since';
+    public const SETTING_MANUAL_SINCE = 'leave.manual_balance_since';
 
-    /** Tanggal aktivasi tiruan untuk pratinjau; false = baca dari pengaturan. */
-    private CarbonImmutable|null|false $sinceOverride = false;
-
-    /** @var array<int, Collection<int, EmployeeContract>> */
-    private array $contracts = [];
-
-    /** @var array<int, CarbonImmutable> */
-    private array $transitionEnds = [];
-
-    /**
-     * Salinan service yang menghitung seolah aturan kontrak aktif sejak $since
-     * (null = seolah belum aktif). Dipakai halaman pratinjau sebelum aktivasi.
-     */
-    public function simulate(?DateTimeInterface $since): self
+    public function manualSince(): ?CarbonImmutable
     {
-        $copy = new self;
-        $copy->sinceOverride = $since ? CarbonImmutable::instance($since)->startOfDay() : null;
-        $copy->contracts = $this->contracts;
-
-        return $copy;
-    }
-
-    public function contractModeSince(): ?CarbonImmutable
-    {
-        if ($this->sinceOverride !== false) {
-            return $this->sinceOverride;
-        }
-
-        $value = Setting::get(self::SETTING_CONTRACT_SINCE);
+        $value = Setting::get(self::SETTING_MANUAL_SINCE);
 
         return $value ? CarbonImmutable::parse($value)->startOfDay() : null;
     }
 
-    public function contractModeActive(): bool
+    public function manualActive(): bool
     {
-        return $this->contractModeSince() !== null;
+        return $this->manualSince() !== null;
     }
 
     /**
      * Tanggal patokan untuk "tahun X": hari ini bila tahun berjalan, 31 Desember bila
-     * tahun lalu, 1 Januari bila tahun depan. Dipakai pemanggil lama yang berpikir
-     * per tahun (laporan, halaman Kuota Cuti mode kalender).
+     * tahun lalu, 1 Januari bila tahun depan.
      */
     public static function referenceDate(int $year): CarbonImmutable
     {
@@ -89,47 +61,20 @@ class LeaveBalanceService
         };
     }
 
-    public function period(Employee $employee, DateTimeInterface|int $at): LeavePeriod
+    public function period(DateTimeInterface|int $at): LeavePeriod
     {
         $date = is_int($at) ? self::referenceDate($at) : CarbonImmutable::instance($at)->startOfDay();
-        $since = $this->contractModeSince();
+        $since = $this->manualSince();
 
-        if (! $since || $date->year < $since->year) {
-            return $this->calendar($date->year);
+        if ($since && $date->year >= $since->year) {
+            return new LeavePeriod('manual', CarbonImmutable::create($since->year, 1, 1), null);
         }
 
-        $transitionEnd = $this->transitionEnd($employee, $since);
-
-        if ($date->lte($transitionEnd)) {
-            return new LeavePeriod('transition', CarbonImmutable::create($since->year, 1, 1), $transitionEnd, $since->year);
-        }
-
-        $floor = $transitionEnd->addDay();
-        $contract = $this->contractOn($employee, $date);
-
-        if ($contract) {
-            [$start, $end] = $this->contractSlice($contract, $date);
-
-            return new LeavePeriod('contract', $start->max($floor), $end, null, $contract->id);
-        }
-
-        // Tanpa kontrak berlaku: sementara per tahun kalender, dipotong oleh periode
-        // sebelumnya dan oleh kontrak berikutnya bila sudah tercatat.
-        $start = CarbonImmutable::create($date->year, 1, 1)->max($floor);
-        $end = CarbonImmutable::create($date->year, 12, 31);
-        $next = $this->contractsOf($employee)
-            ->first(fn (EmployeeContract $c) => CarbonImmutable::instance($c->start_date)->gt($date));
-
-        if ($next) {
-            $end = $end->min(CarbonImmutable::instance($next->start_date)->subDay());
-        }
-
-        return new LeavePeriod('gap', $start, $end);
+        return new LeavePeriod('calendar', CarbonImmutable::create($date->year, 1, 1), CarbonImmutable::create($date->year, 12, 31), $date->year);
     }
 
     /**
-     * Jatah dalam hari untuk periode yang memuat $at: kuota khusus karyawan, else
-     * default jenis cuti. Jenis tanpa kuota mengembalikan 0 (dianggap tak terbatas).
+     * Jatah dalam hari. Jenis tanpa kuota mengembalikan 0 (dianggap tak terbatas).
      */
     public function quota(Employee $employee, LeaveType $type, DateTimeInterface|int $at): int
     {
@@ -137,60 +82,124 @@ class LeaveBalanceService
             return 0;
         }
 
-        return $this->override($employee, $type, $this->period($employee, $at))?->quota_days
+        $period = $this->period($at);
+
+        if ($period->isManual()) {
+            return (int) LeaveBalanceEntry::query()
+                ->where('employee_id', $employee->id)
+                ->where('leave_type_id', $type->id)
+                ->sum('days');
+        }
+
+        return $this->yearQuota($employee, $type, $period->legacyYear);
+    }
+
+    /** Kuota tahun kalender (aturan lama): kuota khusus karyawan, else default. */
+    public function yearQuota(Employee $employee, LeaveType $type, int $year): int
+    {
+        return $this->override($employee, $type, $year)?->quota_days
             ?? $type->default_quota_days
             ?? 0;
     }
 
-    /** Baris kuota khusus untuk periode itu, bila ada. */
-    public function override(Employee $employee, LeaveType $type, LeavePeriod $period): ?LeaveBalance
+    public function override(Employee $employee, LeaveType $type, int $year): ?LeaveBalance
     {
-        return $this->overrideQuery($employee, $type, $period)->first();
+        return LeaveBalance::query()
+            ->where('employee_id', $employee->id)
+            ->where('leave_type_id', $type->id)
+            ->where('year', $year)
+            ->first();
     }
 
     /**
-     * Simpan kuota untuk periode yang memuat $at. Sama dengan default = baris khusus
-     * dibuang, supaya karyawan kembali mengikuti default jenis cuti.
+     * Atur kuota tahunan (aturan per tahun kalender saja). Sama dengan default =
+     * baris khusus dibuang, supaya karyawan kembali mengikuti default jenis cuti.
      */
-    public function setQuota(Employee $employee, LeaveType $type, DateTimeInterface|int $at, int $days): void
+    public function setYearQuota(Employee $employee, LeaveType $type, int $year, int $days): void
     {
-        $period = $this->period($employee, $at);
-        $default = (int) ($type->default_quota_days ?? 0);
-
-        if ($days === $default) {
-            $this->overrideQuery($employee, $type, $period)->delete();
+        if ($days === (int) ($type->default_quota_days ?? 0)) {
+            LeaveBalance::query()
+                ->where(['employee_id' => $employee->id, 'leave_type_id' => $type->id, 'year' => $year])
+                ->delete();
 
             return;
         }
 
         LeaveBalance::query()->updateOrCreate(
-            [
-                'employee_id' => $employee->id,
-                'leave_type_id' => $type->id,
-                'year' => $period->legacyYear ?? $period->start->year,
-                'period_start' => $period->legacyYear ? null : $period->start->toDateString(),
-            ],
+            ['employee_id' => $employee->id, 'leave_type_id' => $type->id, 'year' => $year],
             ['quota_days' => $days],
         );
     }
 
+    /** Tambah (positif) atau kurangi (negatif) saldo manual. */
+    public function adjust(Employee $employee, LeaveType $type, int $days, string $note, ?User $actor): LeaveBalanceEntry
+    {
+        return LeaveBalanceEntry::query()->create([
+            'employee_id' => $employee->id,
+            'leave_type_id' => $type->id,
+            'days' => $days,
+            'kind' => LeaveBalanceEntry::KIND_ADJUSTMENT,
+            'note' => $note,
+            'created_by' => $actor?->id,
+        ]);
+    }
+
     /**
-     * Hari yang sudah terpakai dalam periode — disetujui plus yang masih menunggu,
-     * supaya pengajuan yang sedang jalan tidak bisa dipesan dua kali.
+     * Aktifkan saldo manual hari ini: tiap karyawan aktif mendapat saldo awal sebesar
+     * kuota tahun ini, sehingga angka sisanya tidak berubah. Baris saldo awal dari
+     * aktivasi sebelumnya (bila pernah dimatikan lalu diaktifkan lagi) diganti.
+     */
+    public function activateManual(?User $actor): CarbonImmutable
+    {
+        $since = CarbonImmutable::today();
+        $year = $since->year;
+
+        DB::transaction(function () use ($since, $year, $actor) {
+            LeaveBalanceEntry::query()->where('kind', LeaveBalanceEntry::KIND_OPENING)->delete();
+
+            $types = LeaveType::query()->where('counts_against_balance', true)->get();
+
+            Employee::query()->active()->orderBy('id')->each(function (Employee $employee) use ($types, $year, $actor) {
+                foreach ($types as $type) {
+                    LeaveBalanceEntry::query()->create([
+                        'employee_id' => $employee->id,
+                        'leave_type_id' => $type->id,
+                        'days' => $this->yearQuota($employee, $type, $year),
+                        'kind' => LeaveBalanceEntry::KIND_OPENING,
+                        'note' => "Saldo awal: kuota {$year}",
+                        'created_by' => $actor?->id,
+                    ]);
+                }
+            });
+
+            Setting::set(self::SETTING_MANUAL_SINCE, $since->toDateString());
+        });
+
+        return $since;
+    }
+
+    public function deactivateManual(): void
+    {
+        Setting::set(self::SETTING_MANUAL_SINCE, '');
+    }
+
+    /**
+     * Hari yang sudah terpakai — disetujui plus yang masih menunggu, supaya pengajuan
+     * yang sedang jalan tidak bisa dipesan dua kali.
      */
     public function used(Employee $employee, LeaveType $type, DateTimeInterface|int $at, ?int $exceptId = null): int
     {
         return $this->sumDays(
-            $this->requestsInPeriod($employee, $type, $this->period($employee, $at))->holdsQuota()
+            $this->requestsInPeriod($employee, $type, $this->period($at))->holdsQuota()
                 ->when($exceptId, fn ($query) => $query->whereKeyNot($exceptId)),
         );
     }
 
-    /** Hari cuti yang sudah DISETUJUI dalam periode (dipakai laporan). */
+    /** Hari cuti yang sudah DISETUJUI (dipakai laporan). */
     public function approvedUsed(Employee $employee, LeaveType $type, DateTimeInterface|int $at): int
     {
         return $this->sumDays(
-            $this->requestsInPeriod($employee, $type, $this->period($employee, $at))
+            $this->requestsInPeriod($employee, $type, $this->period($at))
                 ->where('status', LeaveRequestStatus::Approved->value),
         );
     }
@@ -200,108 +209,13 @@ class LeaveBalanceService
         return $this->quota($employee, $type, $at) - $this->used($employee, $type, $at, $exceptId);
     }
 
-    /** Kontrak yang berlaku pada tanggal itu (yang mulai paling akhir bila bertindihan). */
-    public function contractOn(Employee $employee, DateTimeInterface $date): ?EmployeeContract
-    {
-        $day = CarbonImmutable::instance($date)->startOfDay();
-
-        return $this->contractsOf($employee)
-            ->filter(fn (EmployeeContract $c) => CarbonImmutable::instance($c->start_date)->lte($day)
-                && ($c->end_date === null || CarbonImmutable::instance($c->end_date)->gte($day)))
-            ->last();
-    }
-
-    private function calendar(int $year): LeavePeriod
-    {
-        return new LeavePeriod('calendar', CarbonImmutable::create($year, 1, 1), CarbonImmutable::create($year, 12, 31), $year);
-    }
-
-    /**
-     * Akhir periode peralihan: akhir potongan-12-bulan kontrak yang berlaku pada hari
-     * aktivasi. Tanpa kontrak saat itu, peralihan berakhir 31 Desember tahun aktivasi.
-     */
-    private function transitionEnd(Employee $employee, CarbonImmutable $since): CarbonImmutable
-    {
-        $key = $employee->id;
-
-        if (! isset($this->transitionEnds[$key])) {
-            $contract = $this->contractOn($employee, $since);
-
-            if ($contract) {
-                $this->transitionEnds[$key] = $this->contractSlice($contract, $since)[1];
-            } else {
-                // Belum berkontrak saat aktivasi (mis. karyawan baru yang kontraknya
-                // mulai akhir tahun): peralihan berhenti sehari sebelum kontrak itu,
-                // supaya kontraknya langsung memulai periode penuh 12 bulan.
-                $end = CarbonImmutable::create($since->year, 12, 31);
-                $next = $this->contractsOf($employee)
-                    ->first(fn (EmployeeContract $c) => CarbonImmutable::instance($c->start_date)->gt($since));
-
-                if ($next && CarbonImmutable::instance($next->start_date)->lte($end)) {
-                    $end = CarbonImmutable::instance($next->start_date)->subDay();
-                }
-
-                $this->transitionEnds[$key] = $end;
-            }
-        }
-
-        return $this->transitionEnds[$key];
-    }
-
-    /**
-     * Potongan 12 bulan kontrak yang memuat $date.
-     *
-     * @return array{0: CarbonImmutable, 1: CarbonImmutable}
-     */
-    private function contractSlice(EmployeeContract $contract, CarbonImmutable $date): array
-    {
-        $start = CarbonImmutable::instance($contract->start_date)->startOfDay();
-        $years = (int) floor($start->diffInYears($date));
-        $sliceStart = $start->addYearsNoOverflow($years);
-
-        if ($sliceStart->gt($date)) {
-            $sliceStart = $start->addYearsNoOverflow(--$years);
-        }
-
-        $sliceEnd = $start->addYearsNoOverflow($years + 1)->subDay();
-
-        if ($contract->end_date !== null) {
-            $sliceEnd = $sliceEnd->min(CarbonImmutable::instance($contract->end_date)->startOfDay());
-        }
-
-        return [$sliceStart, $sliceEnd];
-    }
-
-    /** @return Collection<int, EmployeeContract> urut tanggal mulai, tanpa yang dibatalkan */
-    private function contractsOf(Employee $employee): Collection
-    {
-        return $this->contracts[$employee->id] ??= $employee->contracts()
-            ->whereNotNull('start_date')
-            ->where('status', '!=', 'cancelled')
-            ->orderBy('start_date')
-            ->orderBy('id')
-            ->get();
-    }
-
-    private function overrideQuery(Employee $employee, LeaveType $type, LeavePeriod $period)
-    {
-        return LeaveBalance::query()
-            ->where('employee_id', $employee->id)
-            ->where('leave_type_id', $type->id)
-            ->when(
-                $period->legacyYear,
-                fn ($q) => $q->where('year', $period->legacyYear)->whereNull('period_start'),
-                fn ($q) => $q->whereDate('period_start', $period->start->toDateString()),
-            );
-    }
-
     private function requestsInPeriod(Employee $employee, LeaveType $type, LeavePeriod $period)
     {
         return LeaveRequest::query()
             ->where('employee_id', $employee->id)
             ->where('leave_type_id', $type->id)
             ->whereDate('start_date', '>=', $period->start->toDateString())
-            ->whereDate('start_date', '<=', $period->end->toDateString());
+            ->when($period->end, fn ($q) => $q->whereDate('start_date', '<=', $period->end->toDateString()));
     }
 
     private function sumDays($query): int

@@ -1397,7 +1397,7 @@ test('saving the employee form leaves a leave quota alone unless that field was 
     $balances = app(LeaveBalanceService::class);
 
     // Kuota diubah orang lain jadi 15 setelah formulir ini dibuka dengan angka 12.
-    $balances->setQuota($employee, $type, now(), 15);
+    $balances->setYearQuota($employee, $type, (int) now()->year, 15);
 
     $edit = fn (int $value) => $this->actingAs($user)->put("/employees/{$employee->id}", employeeFormPayload($master, [
         'full_name' => 'Mulai Bulan Depan',

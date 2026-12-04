@@ -2,23 +2,28 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\LeaveRequestStatus;
 use App\Models\Employee;
+use App\Models\LeaveBalanceEntry;
+use App\Models\LeaveRequest;
 use App\Models\LeaveType;
-use App\Models\Setting;
 use App\Services\LeaveBalanceService;
 use App\Support\ActivityLogger;
 use App\Support\DataScope;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 /**
- * Per-employee leave quota. An explicit LeaveBalance row is stored only when the
- * quota differs from the leave type's default_quota_days; otherwise the employee
- * simply inherits the default (so changing a default propagates automatically).
+ * Saldo cuti per karyawan.
  *
- * Selama aturan per kontrak belum aktif, kuota diatur per tahun kalender. Setelah
- * aktif, halaman ini mengatur kuota PERIODE BERJALAN tiap karyawan.
+ * - Aturan per tahun (bawaan): kuota tahunan per karyawan; baris khusus disimpan
+ *   hanya bila berbeda dari default jenis cuti.
+ * - Saldo manual (setelah diaktifkan): tanpa reset otomatis; HR menambah/mengurangi
+ *   saldo per karyawan dengan keterangan, dan setiap perubahan tercatat di buku saldo.
+ *
+ * Perubahan selalu per satu karyawan, dan pengguna tidak bisa mengubah saldonya sendiri.
  */
 class LeaveBalanceController extends Controller
 {
@@ -30,11 +35,9 @@ class LeaveBalanceController extends Controller
         $branchId = $request->integer('branch_id') ?: null;
         $departmentId = $request->integer('department_id') ?: null;
         $perPage = min(max((int) $request->input('per_page', 50), 25), 200);
-        $contractMode = $this->balances->contractModeActive();
-        $at = $contractMode ? now() : $year;
+        $manual = $this->balances->manualActive();
 
         $types = $this->quotaTypes(activeOnly: true);
-
         $scope = DataScope::forAttendance($request->user());
 
         $employees = $scope->employees()
@@ -46,19 +49,17 @@ class LeaveBalanceController extends Controller
             ->paginate($perPage)
             ->withQueryString();
 
-        // employee_id => [periode, type_id => [nilai, khusus?]]
+        // employee_id => type_id => angka yang ditampilkan
         $cells = [];
 
         foreach ($employees as $employee) {
-            $period = $this->balances->period($employee, $at);
-            $cells[$employee->id]['period'] = $period;
-
             foreach ($types as $type) {
-                $override = $this->balances->override($employee, $type, $period);
-                $cells[$employee->id][$type->id] = [
-                    'value' => $override?->quota_days ?? ($type->default_quota_days ?? 0),
-                    'custom' => $override !== null,
-                ];
+                $cells[$employee->id][$type->id] = $manual
+                    ? ['remaining' => $this->balances->remaining($employee, $type, now())]
+                    : [
+                        'value' => $this->balances->yearQuota($employee, $type, $year),
+                        'custom' => $this->balances->override($employee, $type, $year) !== null,
+                    ];
             }
         }
 
@@ -68,8 +69,9 @@ class LeaveBalanceController extends Controller
             'perPage' => $perPage,
             'cells' => $cells,
             'year' => $year,
-            'contractMode' => $contractMode,
-            'contractSince' => $this->balances->contractModeSince(),
+            'manual' => $manual,
+            'manualSince' => $this->balances->manualSince(),
+            'selfEmployeeId' => $request->user()->employee?->id,
             'branches' => $scope->branches(),
             'departments' => $scope->departments(),
             'branchId' => $branchId,
@@ -77,26 +79,16 @@ class LeaveBalanceController extends Controller
         ]);
     }
 
+    /** Simpan kuota tahunan satu karyawan (aturan per tahun). */
     public function update(Request $request): RedirectResponse
     {
+        abort_if($this->balances->manualActive(), 409, 'Saldo manual aktif: ubah saldo dengan tombol Tambah/Kurangi.');
+
         $year = $this->resolveYear($request->input('year'));
-        $at = $this->balances->contractModeActive() ? now() : $year;
-
-        // Quotas may only be set for employees inside the user's scope.
-        $scope = DataScope::forAttendance($request->user());
-        $allowed = $scope->employees()->pluck('id')->all();
-
+        $employee = $this->employeeInScope($request, $request->integer('employee_id'));
         $types = $this->quotaTypes(activeOnly: false)->keyBy('id');
 
-        // Disimpan per karyawan: hanya baris employee_id yang diproses, walau
-        // permintaan membawa angka karyawan lain.
-        $employeeId = $request->integer('employee_id');
-        abort_unless($employeeId && in_array($employeeId, $allowed, true), 404);
-        $employee = Employee::query()->findOrFail($employeeId);
-
-        $perType = $request->input("quota.{$employeeId}", []);
-
-        foreach ((array) $perType as $typeId => $value) {
+        foreach ((array) $request->input("quota.{$employee->id}", []) as $typeId => $value) {
             $type = $types->get((int) $typeId);
 
             if (! $type) {
@@ -105,8 +97,18 @@ class LeaveBalanceController extends Controller
 
             $default = (int) ($type->default_quota_days ?? 0);
             $entered = $value === '' || $value === null ? $default : (int) $value;
+            $before = $this->balances->yearQuota($employee, $type, $year);
+            $after = max(0, min(365, $entered));
 
-            $this->balances->setQuota($employee, $type, $at, max(0, min(365, $entered)));
+            if ($before === $after) {
+                continue;
+            }
+
+            $this->balances->setYearQuota($employee, $type, $year, $after);
+
+            ActivityLogger::log('leave-types', 'updated', "Mengubah kuota {$type->name} {$year} {$employee->full_name}: {$before} → {$after} hari.", $employee, [
+                'leave_type_id' => $type->id, 'year' => $year, 'from' => $before, 'to' => $after,
+            ]);
         }
 
         return redirect()
@@ -114,109 +116,161 @@ class LeaveBalanceController extends Controller
             ->with('status', "Kuota cuti {$employee->full_name} berhasil disimpan.");
     }
 
-    /**
-     * Pratinjau aturan "reset per kontrak": untuk tiap karyawan, sisa cuti sekarang
-     * dibandingkan dengan sisa bila aturan diaktifkan hari ini, plus kapan saldonya
-     * akan kembali penuh. Tidak mengubah apa pun.
-     */
-    public function period(Request $request): View
+    /** Tambah/kurangi saldo manual satu karyawan, dengan keterangan wajib. */
+    public function adjust(Request $request, Employee $employee): RedirectResponse
     {
-        $branchId = $request->integer('branch_id') ?: null;
-        $departmentId = $request->integer('department_id') ?: null;
-        $onlyIssues = $request->boolean('issues');
-        $today = now()->startOfDay();
-        $since = $this->balances->contractModeSince();
+        abort_unless($this->balances->manualActive(), 409, 'Saldo manual belum aktif.');
 
-        $current = $this->balances;
-        $proposed = $since ? $this->balances : $this->balances->simulate($today);
+        $employee = $this->employeeInScope($request, $employee->id);
 
-        $types = $this->quotaTypes(activeOnly: true);
-        $scope = DataScope::forAttendance($request->user());
+        $data = $request->validate([
+            'leave_type_id' => ['required', 'integer'],
+            'days' => ['required', 'integer', 'between:-365,365', 'not_in:0'],
+            'note' => ['required', 'string', 'max:200'],
+        ], [
+            'days.not_in' => 'Isi jumlah hari yang ditambah (mis. 12) atau dikurangi (mis. -2).',
+            'days.required' => 'Isi jumlah hari yang ditambah (mis. 12) atau dikurangi (mis. -2).',
+            'note.required' => 'Keterangan wajib diisi, mis. "Jatah cuti 2027".',
+        ]);
 
-        $employees = $scope->employees()
-            ->active()
-            ->when($branchId, fn ($q) => $q->where('branch_id', $branchId))
-            ->when($departmentId, fn ($q) => $q->where('department_id', $departmentId))
-            ->with(['department'])
-            ->orderBy('full_name')
-            ->get();
+        $type = $this->quotaTypes(activeOnly: false)->firstWhere('id', (int) $data['leave_type_id']);
+        abort_unless($type, 404);
 
-        $rows = $employees->map(function (Employee $employee) use ($types, $current, $proposed, $since, $today) {
-            $contract = $proposed->contractOn($employee, $today);
-            $period = $proposed->period($employee, $today);
-            $cells = [];
-            $changed = false;
+        $days = (int) $data['days'];
+        $before = $this->balances->remaining($employee, $type, now());
+        $this->balances->adjust($employee, $type, $days, trim($data['note']), $request->user());
+        $after = $before + $days;
 
-            foreach ($types as $type) {
-                $now = $since
-                    ? $current->simulate(null)->remaining($employee, $type, $today)
-                    : $current->remaining($employee, $type, $today);
-                $after = $proposed->remaining($employee, $type, $today);
-                $changed = $changed || $now !== $after;
-                $cells[$type->id] = ['now' => $now, 'after' => $after];
-            }
+        $verb = $days > 0 ? 'Menambah' : 'Mengurangi';
+        ActivityLogger::log('leave-types', 'updated', "{$verb} saldo {$type->name} {$employee->full_name} ".abs($days)." hari ({$before} → {$after}): {$data['note']}", $employee, [
+            'leave_type_id' => $type->id, 'days' => $days, 'from' => $before, 'to' => $after, 'note' => $data['note'],
+        ]);
 
-            return [
-                'employee' => $employee,
-                'contract' => $contract,
-                'period' => $period,
-                'cells' => $cells,
-                'changed' => $changed,
-                'noContract' => $contract === null,
-            ];
-        });
+        return redirect()
+            ->route('attendance.leave-balances.index', $request->only('branch_id', 'department_id', 'per_page', 'page'))
+            ->with('status', "Saldo {$type->name} {$employee->full_name}: {$before} → {$after} hari.");
+    }
 
-        $summary = [
-            'total' => $rows->count(),
-            'changed' => $rows->where('changed', true)->count(),
-            'noContract' => $rows->where('noContract', true)->count(),
-        ];
+    /** Riwayat buku saldo satu karyawan: penambahan/pengurangan HR dan cuti terpakai. */
+    public function history(Request $request, Employee $employee): View
+    {
+        $employee = $this->employeeInScope($request, $employee->id, allowSelf: true);
+        $types = $this->quotaTypes(activeOnly: false);
+        $manual = $this->balances->manualActive();
+        $since = $this->balances->period(now())->start;
 
-        if ($onlyIssues) {
-            $rows = $rows->filter(fn (array $row) => $row['changed'] || $row['noContract'])->values();
-        }
+        $entries = LeaveBalanceEntry::query()
+            ->where('employee_id', $employee->id)
+            ->with(['leaveType', 'creator'])
+            ->get()
+            ->map(fn (LeaveBalanceEntry $entry) => [
+                'date' => $entry->created_at,
+                'type' => $entry->leaveType,
+                'days' => $entry->days,
+                'label' => $entry->note,
+                'by' => $entry->creator?->name,
+                'kind' => $entry->kind,
+            ]);
 
-        return view('attendance.leave-balances.period', [
+        $leaves = LeaveRequest::query()
+            ->where('employee_id', $employee->id)
+            ->whereIn('leave_type_id', $types->pluck('id'))
+            ->holdsQuota()
+            ->whereDate('start_date', '>=', $since->toDateString())
+            ->with('leaveType')
+            ->get()
+            ->map(fn (LeaveRequest $leave) => [
+                'date' => $leave->start_date,
+                'type' => $leave->leaveType,
+                'days' => -$leave->days,
+                'label' => 'Cuti '.$leave->start_date->translatedFormat('j M Y').($leave->days > 1 ? ' – '.$leave->end_date->translatedFormat('j M Y') : '')
+                    .($leave->status === LeaveRequestStatus::Approved ? '' : ' (menunggu persetujuan)'),
+                'by' => null,
+                'kind' => 'leave',
+            ]);
+
+        $rows = $entries->concat($leaves)->sortByDesc(fn (array $row) => $row['date']->format('Y-m-d H:i:s'))->values();
+
+        return view('attendance.leave-balances.history', [
+            'employee' => $employee,
             'types' => $types,
             'rows' => $rows,
-            'summary' => $summary,
+            'manual' => $manual,
             'since' => $since,
-            'onlyIssues' => $onlyIssues,
-            'branches' => $scope->branches(),
-            'departments' => $scope->departments(),
-            'branchId' => $branchId,
-            'departmentId' => $departmentId,
+            'manualSince' => $this->balances->manualSince(),
+            'balances' => $types->mapWithKeys(fn (LeaveType $type) => [$type->id => $this->balances->remaining($employee, $type, now())]),
+        ]);
+    }
+
+    /**
+     * Halaman aturan saldo: penjelasan saldo manual, pratinjau sisa per karyawan, dan
+     * tombol aktifkan/kembalikan. Melihatnya tidak mengubah apa pun.
+     */
+    public function rule(Request $request): View
+    {
+        $scope = DataScope::forAttendance($request->user());
+        $types = $this->quotaTypes(activeOnly: true);
+
+        $rows = $scope->employees()
+            ->active()
+            ->with('department')
+            ->orderBy('full_name')
+            ->get()
+            ->map(fn (Employee $employee) => [
+                'employee' => $employee,
+                'remaining' => $types->mapWithKeys(fn (LeaveType $type) => [$type->id => $this->balances->remaining($employee, $type, now())]),
+            ]);
+
+        return view('attendance.leave-balances.rule', [
+            'types' => $types,
+            'rows' => $rows,
+            'since' => $this->balances->manualSince(),
         ]);
     }
 
     public function activate(Request $request): RedirectResponse
     {
-        abort_if($this->balances->contractModeActive(), 409, 'Aturan per kontrak sudah aktif.');
+        abort_if($this->balances->manualActive(), 409, 'Saldo manual sudah aktif.');
 
         $request->validate(['confirm' => ['accepted']], ['confirm.accepted' => 'Centang konfirmasi dulu sebelum mengaktifkan.']);
 
-        $since = now()->toDateString();
-        Setting::set(LeaveBalanceService::SETTING_CONTRACT_SINCE, $since);
+        $since = $this->balances->activateManual($request->user())->toDateString();
 
-        ActivityLogger::log('settings', 'updated', "Mengaktifkan reset saldo cuti per kontrak mulai {$since}.", null, ['since' => $since]);
+        ActivityLogger::log('settings', 'updated', "Mengaktifkan saldo cuti manual (tanpa reset otomatis) mulai {$since}.", null, ['since' => $since]);
 
         return redirect()
-            ->route('attendance.leave-balances.period')
-            ->with('status', 'Reset saldo cuti per kontrak sudah aktif. Angka sisa cuti hari ini tidak berubah.');
+            ->route('attendance.leave-balances.index')
+            ->with('status', 'Saldo cuti manual sudah aktif. Angka sisa cuti tidak berubah; mulai sekarang saldo hanya bertambah bila HR menambahkannya.');
     }
 
     public function deactivate(Request $request): RedirectResponse
     {
-        $since = $this->balances->contractModeSince();
-        abort_unless($since, 409, 'Aturan per kontrak belum aktif.');
+        $since = $this->balances->manualSince();
+        abort_unless($since, 409, 'Saldo manual belum aktif.');
 
-        Setting::set(LeaveBalanceService::SETTING_CONTRACT_SINCE, '');
+        $this->balances->deactivateManual();
 
         ActivityLogger::log('settings', 'updated', 'Mengembalikan saldo cuti ke aturan per tahun kalender.', null, ['since' => $since->toDateString()]);
 
         return redirect()
-            ->route('attendance.leave-balances.period')
+            ->route('attendance.leave-balances.rule')
             ->with('status', 'Saldo cuti kembali dihitung per tahun kalender.');
+    }
+
+    /**
+     * Karyawan dalam cakupan pengguna, dan bukan dirinya sendiri (kecuali sekadar
+     * melihat riwayat).
+     */
+    private function employeeInScope(Request $request, int $employeeId, bool $allowSelf = false): Employee
+    {
+        $employee = DataScope::forAttendance($request->user())->employees()->whereKey($employeeId)->first();
+        abort_unless($employee, 404);
+
+        if (! $allowSelf && $request->user()->employee?->id === $employee->id) {
+            throw ValidationException::withMessages(['employee_id' => 'Anda tidak bisa mengubah saldo cuti Anda sendiri.']);
+        }
+
+        return $employee;
     }
 
     private function quotaTypes(bool $activeOnly)

@@ -467,9 +467,11 @@ Route::middleware('auth')->group(function () {
         Route::post('leave-types', [LeaveTypeController::class, 'store'])->middleware('permission:leave-types.create')->name('leave-types.store');
         Route::get('leave-balances', [LeaveBalanceController::class, 'index'])->middleware('permission:leave-balances.view')->name('leave-balances.index');
         Route::put('leave-balances', [LeaveBalanceController::class, 'update'])->middleware('permission:leave-balances.update')->name('leave-balances.update');
-        Route::get('leave-balances/period', [LeaveBalanceController::class, 'period'])->middleware('permission:leave-balances.view')->name('leave-balances.period');
-        Route::post('leave-balances/period', [LeaveBalanceController::class, 'activate'])->middleware('permission:leave-balances.update')->name('leave-balances.period.activate');
-        Route::delete('leave-balances/period', [LeaveBalanceController::class, 'deactivate'])->middleware('permission:leave-balances.update')->name('leave-balances.period.deactivate');
+        Route::get('leave-balances/rule', [LeaveBalanceController::class, 'rule'])->middleware('permission:leave-balances.view')->name('leave-balances.rule');
+        Route::post('leave-balances/rule', [LeaveBalanceController::class, 'activate'])->middleware('permission:leave-balances.update')->name('leave-balances.rule.activate');
+        Route::delete('leave-balances/rule', [LeaveBalanceController::class, 'deactivate'])->middleware('permission:leave-balances.update')->name('leave-balances.rule.deactivate');
+        Route::get('leave-balances/employees/{employee}', [LeaveBalanceController::class, 'history'])->middleware('permission:leave-balances.view')->name('leave-balances.history');
+        Route::post('leave-balances/employees/{employee}/adjust', [LeaveBalanceController::class, 'adjust'])->middleware('permission:leave-balances.update')->name('leave-balances.adjust');
         Route::get('leave-types/{leaveType}/edit', [LeaveTypeController::class, 'edit'])->middleware('permission:leave-types.update')->name('leave-types.edit');
         Route::put('leave-types/{leaveType}', [LeaveTypeController::class, 'update'])->middleware('permission:leave-types.update')->name('leave-types.update');
         Route::delete('leave-types/{leaveType}', [LeaveTypeController::class, 'destroy'])->middleware('permission:leave-types.delete')->name('leave-types.destroy');
