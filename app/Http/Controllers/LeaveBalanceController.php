@@ -164,7 +164,11 @@ class LeaveBalanceController extends Controller
             ->with(['leaveType', 'creator'])
             ->get()
             ->map(fn (LeaveBalanceEntry $entry) => [
-                'date' => $entry->created_at,
+                // Saldo awal berlaku sejak 1 Januari (cuti sejak itu memotongnya),
+                // jadi ditaruh di awal buku walau dicatat saat aktivasi.
+                'date' => $entry->kind === LeaveBalanceEntry::KIND_OPENING ? $since : $entry->created_at,
+                'order' => $entry->kind === LeaveBalanceEntry::KIND_OPENING ? 0 : 2,
+                'seq' => $entry->id,
                 'type' => $entry->leaveType,
                 'days' => $entry->days,
                 'label' => $entry->note,
@@ -181,6 +185,8 @@ class LeaveBalanceController extends Controller
             ->get()
             ->map(fn (LeaveRequest $leave) => [
                 'date' => $leave->start_date,
+                'order' => 1,
+                'seq' => $leave->id,
                 'type' => $leave->leaveType,
                 'days' => -$leave->days,
                 'label' => 'Cuti '.$leave->start_date->translatedFormat('j M Y').($leave->days > 1 ? ' – '.$leave->end_date->translatedFormat('j M Y') : '')
@@ -189,7 +195,17 @@ class LeaveBalanceController extends Controller
                 'kind' => 'leave',
             ]);
 
-        $rows = $entries->concat($leaves)->sortByDesc(fn (array $row) => $row['date']->format('Y-m-d H:i:s'))->values();
+        // Buku saldo: urut tanggal dari yang terlama, dengan sisa berjalan per jenis cuti.
+        $running = [];
+        $rows = $entries->concat($leaves)
+            ->sortBy(fn (array $row) => $row['date']->format('Y-m-d').'-'.$row['order'].'-'.sprintf('%010d', $row['seq']))
+            ->values()
+            ->map(function (array $row) use (&$running) {
+                $typeId = $row['type']?->id ?? 0;
+                $running[$typeId] = ($running[$typeId] ?? 0) + $row['days'];
+
+                return [...$row, 'balance' => $running[$typeId]];
+            });
 
         return view('attendance.leave-balances.history', [
             'employee' => $employee,

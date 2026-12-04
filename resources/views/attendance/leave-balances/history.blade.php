@@ -16,6 +16,7 @@
         </section>
 
         <section class="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
+            <p class="border-b border-gray-200 px-5 py-3 text-xs text-gray-500">Urut dari yang terlama. Kolom Sisa = saldo setelah baris itu.</p>
             <div class="overflow-x-auto">
                 <table class="data-table">
                     <thead>
@@ -24,6 +25,7 @@
                             <th>Jenis</th>
                             <th>Keterangan</th>
                             <th class="text-right">Hari</th>
+                            <th class="text-right">Sisa</th>
                             <th>Oleh</th>
                         </tr>
                     </thead>
@@ -34,10 +36,11 @@
                                 <td class="text-sm text-gray-800">{{ $row['type']?->name ?? '—' }}</td>
                                 <td class="text-sm text-gray-800">{{ $row['label'] }}</td>
                                 <td class="whitespace-nowrap text-right text-sm font-semibold {{ $row['days'] < 0 ? 'text-red-600' : 'text-emerald-700' }}">{{ $row['days'] > 0 ? '+' : '' }}{{ $row['days'] }}</td>
+                                <td class="whitespace-nowrap text-right text-sm font-medium text-gray-950">{{ $manual ? $row['balance'] : '—' }}</td>
                                 <td class="text-sm text-gray-500">{{ $row['by'] ?? ($row['kind'] === 'leave' ? 'Pengajuan cuti' : '—') }}</td>
                             </tr>
                         @empty
-                            <tr><td colspan="5" class="cell-empty">Belum ada riwayat saldo.</td></tr>
+                            <tr><td colspan="6" class="cell-empty">Belum ada riwayat saldo.</td></tr>
                         @endforelse
                     </tbody>
                 </table>

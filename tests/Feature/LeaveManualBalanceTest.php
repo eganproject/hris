@@ -216,3 +216,26 @@ test('the rule page activates and deactivates manual balances', function () {
     $this->actingAs($admin)->delete('/attendance/leave-balances/rule')->assertRedirect();
     expect(mb()->manualActive())->toBeFalse();
 });
+
+test('the history reads as a ledger: opening balance first, then a running balance', function () {
+    Carbon::setTestNow('2026-12-04 10:00');
+    $type = mbType();
+    $employee = mbEmployee('Ela');
+    mbLeave($employee, $type, '2026-10-05', '2026-10-05');
+    mbLeave($employee, $type, '2026-10-12', '2026-10-12');
+    mbLeave($employee, $type, '2026-11-30', '2026-11-30');
+    mb()->activateManual(null);
+    mb()->adjust($employee, $type, 2, 'Koreksi saldo kontrak baru', null);
+
+    $rows = $this->actingAs(mbAdmin())->get("/attendance/leave-balances/employees/{$employee->id}")
+        ->assertOk()
+        ->viewData('rows');
+
+    expect($rows->map(fn ($r) => [$r['date']->toDateString(), $r['days'], $r['balance']])->all())->toBe([
+        ['2026-01-01', 12, 12],
+        ['2026-10-05', -1, 11],
+        ['2026-10-12', -1, 10],
+        ['2026-11-30', -1, 9],
+        ['2026-12-04', 2, 11],
+    ]);
+});
