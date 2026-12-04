@@ -7,7 +7,9 @@ use App\Models\Department;
 use App\Models\Device;
 use App\Models\Employee;
 use App\Models\JobPosition;
+use App\Models\LeaveType;
 use App\Models\User;
+use App\Services\LeaveBalanceService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -1380,4 +1382,32 @@ test('the bulk action marks and unmarks employees to follow office hours', funct
 
     expect($a->fresh()->follows_office_hours)->toBeFalse()
         ->and($b->fresh()->follows_office_hours)->toBeTrue();
+});
+
+test('saving the employee form leaves a leave quota alone unless that field was changed', function () {
+    $user = employeeManager();
+    $master = hrMasterData();
+    $type = LeaveType::query()->create([
+        'code' => 'CT', 'name' => 'Cuti Tahunan', 'attendance_status' => 'leave',
+        'is_paid' => true, 'counts_against_balance' => true, 'default_quota_days' => 12, 'is_active' => true,
+    ]);
+
+    $this->actingAs($user)->post('/employees', employeeFormPayload($master))->assertSessionHasNoErrors();
+    $employee = Employee::query()->where('full_name', 'Mulai Bulan Depan')->firstOrFail();
+    $balances = app(LeaveBalanceService::class);
+
+    // Kuota diubah orang lain jadi 15 setelah formulir ini dibuka dengan angka 12.
+    $balances->setQuota($employee, $type, now(), 15);
+
+    $edit = fn (int $value) => $this->actingAs($user)->put("/employees/{$employee->id}", employeeFormPayload($master, [
+        'full_name' => 'Mulai Bulan Depan',
+        'leave_balance' => [$type->id => $value],
+        'leave_balance_original' => [$type->id => 12],
+    ]))->assertSessionHasNoErrors();
+
+    $edit(12);
+    expect(app(LeaveBalanceService::class)->quota($employee, $type, now()))->toBe(15);
+
+    $edit(10);
+    expect(app(LeaveBalanceService::class)->quota($employee, $type, now()))->toBe(10);
 });

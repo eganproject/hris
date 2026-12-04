@@ -378,7 +378,9 @@
                 @foreach ($leaveTypes as $type)
                     @php
                         $default = (int) ($type->default_quota_days ?? 0);
-                        $current = old("leave_balance.{$type->id}", $leavePeriod ? ($leaveService->override($employee, $type, $leavePeriod)?->quota_days ?? $default) : $default);
+                        $stored = $leavePeriod ? ($leaveService->override($employee, $type, $leavePeriod)?->quota_days ?? $default) : $default;
+                        $original = old("leave_balance_original.{$type->id}", $stored);
+                        $current = old("leave_balance.{$type->id}", $stored);
                     @endphp
                     <div>
                         <label for="leave_balance_{{ $type->id }}" class="block text-sm font-medium text-gray-700">{{ $type->name }}</label>
@@ -386,6 +388,10 @@
                             <input id="leave_balance_{{ $type->id }}" name="leave_balance[{{ $type->id }}]" type="number" min="0" max="365" inputmode="numeric" value="{{ $current }}" class="block w-full rounded-md border border-gray-300 px-3 py-2.5 text-sm shadow-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/20">
                             <span class="shrink-0 text-sm text-gray-500">hari</span>
                         </div>
+                        {{-- Angka saat formulir dibuka: kuota hanya disimpan bila diubah, supaya
+                             menyimpan data karyawan lain (mis. no. HP) tidak menimpa kuota yang
+                             baru diubah orang lain atau menyalinnya ke periode kontrak baru. --}}
+                        <input type="hidden" name="leave_balance_original[{{ $type->id }}]" value="{{ $original }}">
                         <p class="mt-1.5 text-xs text-gray-400">Default: {{ $default }} hari / tahun.</p>
                         @error("leave_balance.{$type->id}")<p class="mt-2 text-sm text-red-600">{{ $message }}</p>@enderror
                     </div>

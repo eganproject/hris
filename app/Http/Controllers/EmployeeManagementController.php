@@ -192,7 +192,7 @@ class EmployeeManagementController extends Controller
             $this->syncContractDocument($contract, $request->file('contract_document'));
             $this->syncLoginAccount($request, $employee);
             $this->syncMachinePins($employee, $request->validated('machine_pins', []));
-            $this->syncLeaveBalances($employee, $request->input('leave_balance', []));
+            $this->syncLeaveBalances($employee, $request->input('leave_balance', []), $request->input('leave_balance_original', []));
 
             $employee->recordEvent('joined', 'Bergabung sebagai karyawan.', $employee->join_date);
             $employee->recordEvent(
@@ -410,7 +410,7 @@ class EmployeeManagementController extends Controller
 
             $this->syncLoginAccount($request, $employee);
             $this->syncMachinePins($employee, $request->validated('machine_pins', []));
-            $this->syncLeaveBalances($employee, $request->input('leave_balance', []));
+            $this->syncLeaveBalances($employee, $request->input('leave_balance', []), $request->input('leave_balance_original', []));
 
             // Status set to Nonaktif: process the exit here (record reason/date and
             // close the current contract) so the user stays on the edit form.
@@ -1102,9 +1102,12 @@ class EmployeeManagementController extends Controller
      * kontrak bila aturan per kontrak aktif). Sama dengan layar Kuota Cuti: baris
      * khusus hanya disimpan bila berbeda dari default jenis cuti.
      *
+     * Hanya kolom yang angkanya diubah dari saat formulir dibuka yang disimpan.
+     *
      * @param  array<int|string, mixed>  $balances  leaveTypeId => quota
+     * @param  array<int|string, mixed>  $originals  leaveTypeId => quota saat formulir dibuka
      */
-    private function syncLeaveBalances(Employee $employee, array $balances): void
+    private function syncLeaveBalances(Employee $employee, array $balances, array $originals = []): void
     {
         if ($balances === []) {
             return;
@@ -1126,6 +1129,10 @@ class EmployeeManagementController extends Controller
 
             $default = (int) ($type->default_quota_days ?? 0);
             $entered = ($value === '' || $value === null) ? $default : (int) $value;
+
+            if (array_key_exists($typeId, $originals) && (string) $originals[$typeId] === (string) $entered) {
+                continue;
+            }
 
             $service->setQuota($employee, $type, now(), max(0, min(365, $entered)));
         }

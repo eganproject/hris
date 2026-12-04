@@ -227,9 +227,22 @@ class LeaveBalanceService
         if (! isset($this->transitionEnds[$key])) {
             $contract = $this->contractOn($employee, $since);
 
-            $this->transitionEnds[$key] = $contract
-                ? $this->contractSlice($contract, $since)[1]
-                : CarbonImmutable::create($since->year, 12, 31);
+            if ($contract) {
+                $this->transitionEnds[$key] = $this->contractSlice($contract, $since)[1];
+            } else {
+                // Belum berkontrak saat aktivasi (mis. karyawan baru yang kontraknya
+                // mulai akhir tahun): peralihan berhenti sehari sebelum kontrak itu,
+                // supaya kontraknya langsung memulai periode penuh 12 bulan.
+                $end = CarbonImmutable::create($since->year, 12, 31);
+                $next = $this->contractsOf($employee)
+                    ->first(fn (EmployeeContract $c) => CarbonImmutable::instance($c->start_date)->gt($since));
+
+                if ($next && CarbonImmutable::instance($next->start_date)->lte($end)) {
+                    $end = CarbonImmutable::instance($next->start_date)->subDay();
+                }
+
+                $this->transitionEnds[$key] = $end;
+            }
         }
 
         return $this->transitionEnds[$key];

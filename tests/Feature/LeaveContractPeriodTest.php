@@ -258,3 +258,17 @@ test('saving quota touches only the one employee whose row was saved', function 
         ->put('/attendance/leave-balances', ['quota' => [$other->id => [$type->id => 1]]])
         ->assertNotFound();
 });
+
+test('an employee whose first contract starts after activation gets a full first period', function () {
+    Carbon::setTestNow('2026-12-04');
+    $type = cpType();
+    $employee = cpEmployee();
+    cpContract($employee, '2026-12-20', '2027-12-19');
+    cpActivate('2026-12-04');
+
+    $period = cpService()->period($employee, Carbon::parse('2026-12-21'));
+
+    expect($period->kind)->toBe('contract')
+        ->and($period->label())->toBe('20 Des 2026 – 19 Des 2027')
+        ->and(cpService()->period($employee, Carbon::parse('2026-12-10'))->end->toDateString())->toBe('2026-12-19');
+});
