@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\ApproverRouting;
 use App\Support\EmployeeNumber;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
@@ -86,6 +87,12 @@ class Employee extends Model
 
             if ($employee->wasChanged('department_id')) {
                 $employee->ensureHomeDepartmentLinked();
+            }
+
+            // Atasan diganti/baru diisi: pengajuan yang belum diputuskan ikut pindah
+            // ke atasan yang baru, supaya ia bisa melihat dan menyetujuinya.
+            if ($employee->wasChanged('manager_id')) {
+                app(ApproverRouting::class)->reroutePending($employee);
             }
         });
     }

@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Enums\LeaveRequestStatus;
+use App\Models\Announcement;
 use App\Models\Asset;
 use App\Models\AssetAssignment;
 use App\Models\AttendanceCorrection;
@@ -11,11 +12,14 @@ use App\Models\Employee;
 use App\Models\EmployeeContract;
 use App\Models\LeaveRequest;
 use App\Models\OvertimeApproval;
+use App\Models\Post;
+use App\Models\PostComment;
 use App\Models\ShiftSwapRequest;
 use App\Models\User;
 use App\Notifications\ApprovalNotification;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Str;
 use Spatie\Permission\Exceptions\PermissionDoesNotExist;
 
 /**
@@ -269,6 +273,37 @@ class ApprovalNotifier
         $this->toPermission(self::LEAVE_APPROVER, new ApprovalNotification(
             title: 'Pengajuan '.$this->leaveType($leave).' menunggu HR',
             message: $message.' Karyawan ini belum punya atasan, jadi langsung ke HR.',
+            url: route('attendance.leave.index'),
+            category: 'leave',
+        ), $leave->employee);
+    }
+
+    /**
+     * Atasan karyawan diganti saat pengajuannya masih menunggu: pengajuan dialihkan
+     * ke atasan yang baru (atau ke HR bila karyawan kini tanpa atasan).
+     */
+    public function leaveRerouted(LeaveRequest $leave): void
+    {
+        $leave->loadMissing('employee', 'supervisor', 'leaveType');
+
+        $message = 'Atasan '.$leave->employee?->full_name.' berganti, jadi pengajuan '
+            .$this->leaveType($leave).' — '.$this->leavePeriod($leave).' kini menunggu keputusan';
+
+        if ($leave->supervisor) {
+            $this->toEmployee($leave->supervisor, new ApprovalNotification(
+                title: 'Pengajuan '.$this->leaveType($leave).' dialihkan ke Anda',
+                message: $message.' Anda.',
+                url: route('my-leave.index'),
+                category: 'leave',
+                meta: ['for' => 'approver'],
+            ));
+
+            return;
+        }
+
+        $this->toPermission(self::LEAVE_APPROVER, new ApprovalNotification(
+            title: 'Pengajuan '.$this->leaveType($leave).' menunggu HR',
+            message: $message.' HR karena karyawan ini kini tidak punya atasan.',
             url: route('attendance.leave.index'),
             category: 'leave',
         ), $leave->employee);
@@ -691,7 +726,7 @@ class ApprovalNotifier
     }
 
     /** Pengumuman HR baru: dikirim ke setiap karyawan sasarannya yang punya akun. */
-    public function announcementPublished(\App\Models\Announcement $announcement): void
+    public function announcementPublished(Announcement $announcement): void
     {
         $announcement->audienceQuery()->whereNotNull('user_id')->with('user')->chunkById(200, function ($employees) use ($announcement): void {
             foreach ($employees as $employee) {
@@ -707,12 +742,12 @@ class ApprovalNotifier
     }
 
     /** Ada komentar baru di postingan: penulis postingan (dan penulis komentar induk) diberi tahu. */
-    public function postCommented(\App\Models\PostComment $comment): void
+    public function postCommented(PostComment $comment): void
     {
         $comment->loadMissing('post.author.user', 'author', 'parent.author.user');
 
         $who = $comment->author?->full_name ?? 'Seseorang';
-        $snippet = \Illuminate\Support\Str::limit($comment->body, 80);
+        $snippet = Str::limit($comment->body, 80);
         $meta = ['post_id' => $comment->post_id, 'comment_id' => $comment->id];
         $notified = [];
 
@@ -741,7 +776,7 @@ class ApprovalNotifier
     }
 
     /** HR menyembunyikan postingan: penulisnya berhak tahu alasannya. */
-    public function postHidden(\App\Models\Post $post): void
+    public function postHidden(Post $post): void
     {
         $post->loadMissing('author.user');
 
