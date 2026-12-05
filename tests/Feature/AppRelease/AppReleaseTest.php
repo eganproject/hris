@@ -203,3 +203,16 @@ test('android apps page shows upload progress script and size limit', function (
         ->assertSee('data-apk-upload', false)
         ->assertSee('app-arm64-v8a-release.apk');
 });
+
+it('membuang baris teknis commit dari catatan rilis, termasuk rilis lama', function () {
+    $raw = "Build APK: perbaikan izin\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_abc\nSigned-off-by: Ega <ega@example.com>";
+
+    expect(AppRelease::cleanNotes($raw))->toBe('Build APK: perbaikan izin')
+        ->and(AppRelease::cleanNotes("Co-Authored-By: X <x@y.z>"))->toBeNull()
+        ->and(AppRelease::cleanNotes(null))->toBeNull();
+
+    // Baris lama yang tersimpan sebelum penyaring ada tetap tampil bersih.
+    $release = new AppRelease;
+    $release->setRawAttributes(['notes' => $raw]);
+    expect($release->notes)->toBe('Build APK: perbaikan izin');
+});

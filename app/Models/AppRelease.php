@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -46,6 +47,35 @@ class AppRelease extends Model
             'file_size' => 'integer',
             'is_mandatory' => 'boolean',
         ];
+    }
+
+    /**
+     * Catatan rilis selalu dibersihkan dari baris teknis pesan commit
+     * (Co-Authored-By, Claude-Session, Signed-off-by, dst.), baik saat disimpan
+     * maupun saat dibaca, supaya rilis lama yang sudah tersimpan ikut bersih.
+     */
+    protected function notes(): Attribute
+    {
+        return Attribute::make(
+            get: fn (?string $value) => self::cleanNotes($value),
+            set: fn (?string $value) => self::cleanNotes($value),
+        );
+    }
+
+    public static function cleanNotes(?string $notes): ?string
+    {
+        if ($notes === null) {
+            return null;
+        }
+
+        $lines = preg_split('/\R/u', $notes) ?: [];
+        $kept = array_filter($lines, fn (string $line) => ! preg_match(
+            '/^\s*(?:[A-Za-z][A-Za-z-]*-by|Claude-Session|Change-Id)\s*:|claude\.ai\/code\//i',
+            $line,
+        ));
+        $clean = trim(preg_replace("/\n{3,}/", "\n\n", implode("\n", $kept)));
+
+        return $clean === '' ? null : $clean;
     }
 
     public function uploader(): BelongsTo
