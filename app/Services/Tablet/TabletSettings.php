@@ -38,6 +38,16 @@ final class TabletSettings
     /** Selisih minimal skor kandidat pertama terhadap kandidat kedua. */
     public const MATCH_MARGIN = 0.06;
 
+    /** Selisih minimal bila kandidat pertama dan kedua tercatat sebagai pasangan wajah mirip. */
+    public const MATCH_MARGIN_SIMILAR = 0.10;
+
+    /**
+     * Saat daftar wajah: rata-rata skor 3 foto terhadap karyawan lain di atas
+     * nilai ini dianggap hampir pasti orang yang sama dan diblokir. Di antara
+     * ambang absen dan nilai ini, HR boleh tetap menyimpan dengan konfirmasi.
+     */
+    public const DUPLICATE_BLOCK = 0.55;
+
     /** Skor di bawah ambang + nilai ini diberi tanda "kecocokan rendah". */
     public const LOW_MATCH_BAND = 0.05;
 
@@ -92,6 +102,8 @@ final class TabletSettings
             'match_level' => self::matchLevel(),
             'match_threshold' => self::matchThreshold(),
             'match_margin' => self::MATCH_MARGIN,
+            'match_margin_similar' => self::MATCH_MARGIN_SIMILAR,
+            'duplicate_block' => self::DUPLICATE_BLOCK,
             'consecutive_frames' => self::CONSECUTIVE_FRAMES,
             'repeat_ignore_seconds' => self::REPEAT_IGNORE_SECONDS,
             'pin_enabled' => self::pinEnabled(),

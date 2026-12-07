@@ -303,6 +303,61 @@ test('HR mendaftarkan wajah di tablet dengan PIN HR dan persetujuan', function (
         ->and($profile->enrolled_tablet_id)->toBe($tablet->id);
 });
 
+test('wajah mirip: wajib konfirmasi, dicatat, dikirim ke tablet, dan bisa ditinjau di web', function () {
+    ['tablet' => $tablet, 'employee' => $employee, 'branch' => $branch, 'token' => $token] = tabletFixture();
+    $tablet->forceFill(['hr_pin_hash' => TabletPin::hash('654321')])->save();
+    $twin = Employee::query()->create(['branch_id' => $branch->id, 'full_name' => 'Rini Wulandari', 'employment_status' => 'active']);
+    EmployeeFaceProfile::query()->firstOrNew(['employee_id' => $twin->id])
+        ->forceFill(['embeddings' => [tabletEmbedding()], 'embedding_model' => 'w600k_mbf', 'photo_path' => 'faces/twin.jpg'])->save();
+
+    $post = fn (array $extra = []) => $this->withToken($token)->post('/api/tablet/v1/faces', [
+        'hr_pin' => '654321', 'employee_id' => $employee->id, 'model' => 'w600k_mbf',
+        'embeddings' => [tabletEmbedding(), tabletEmbedding(), tabletEmbedding()],
+        'consent' => '1', 'photo' => UploadedFile::fake()->image('depan.jpg'), ...$extra,
+    ], ['Accept' => 'application/json']);
+
+    // Hampir pasti orang yang sama: selalu ditolak.
+    $post(['similar' => [['employee_id' => $twin->id, 'score' => 0.6]], 'similar_confirmed' => '1'])->assertStatus(422)->assertJsonValidationErrors('similar');
+    // Mirip tanpa centang konfirmasi: ditolak.
+    $post(['similar' => [['employee_id' => $twin->id, 'score' => 0.47]]])->assertStatus(422)->assertJsonValidationErrors('similar_confirmed');
+    // Tidak boleh menyebut dirinya sendiri.
+    $post(['similar' => [['employee_id' => $employee->id, 'score' => 0.47]], 'similar_confirmed' => '1'])->assertStatus(422);
+
+    $post(['similar' => [['employee_id' => $twin->id, 'score' => 0.47]], 'similar_confirmed' => '1'])->assertCreated();
+
+    $pair = \App\Models\FaceSimilarPair::query()->sole();
+    expect($pair->employee_id)->toBe($employee->id)
+        ->and($pair->similar_employee_id)->toBe($twin->id)
+        ->and($pair->score)->toBe(0.47)
+        ->and($pair->tablet_id)->toBe($tablet->id);
+
+    $data = $this->withToken($token)->getJson('/api/tablet/v1/sync')->assertOk()->json('data');
+    $byId = collect($data['employees'])->keyBy('id');
+    expect($byId[$employee->id]['similar_ids'])->toBe([$twin->id])
+        ->and($byId[$twin->id]['similar_ids'])->toBe([$employee->id])
+        ->and($data['settings']['match_margin_similar'])->toBe(0.10)
+        ->and($data['settings']['duplicate_block'])->toBe(0.55);
+
+    // Daftar ulang tanpa kemiripan: catatan lama hilang.
+    $post()->assertCreated();
+    expect(\App\Models\FaceSimilarPair::query()->count())->toBe(0);
+
+    $post(['similar' => [['employee_id' => $twin->id, 'score' => 0.45]], 'similar_confirmed' => '1'])->assertCreated();
+    app('auth')->forgetGuards();
+
+    $hr = tabletHr();
+    $this->actingAs($hr)->get(route('attendance.tablets.similar'))->assertOk()->assertSee('Rini Wulandari')->assertSee('0,45');
+    $pair = \App\Models\FaceSimilarPair::query()->sole();
+    $this->patch(route('attendance.tablets.similar.review', $pair))->assertRedirect();
+    expect($pair->fresh()->reviewed_by)->toBe($hr->id);
+    $this->get(route('attendance.tablets.similar'))->assertOk()->assertSee('Tidak ada wajah mirip yang perlu dicek.');
+    $this->get(route('attendance.tablets.similar', ['status' => 'reviewed']))->assertOk()->assertSee('Rini Wulandari');
+
+    // Hapus wajah salah satu = pasangannya ikut hilang.
+    $this->delete(route('attendance.tablets.faces.destroy', $twin))->assertRedirect();
+    expect(\App\Models\FaceSimilarPair::query()->count())->toBe(0);
+});
+
 test('web: daftarkan tablet, atur PIN, PIN karyawan, hapus wajah, pengaturan', function () {
     $hr = tabletHr();
     $branch = Branch::query()->create(['code' => 'KPW', 'name' => 'Kantor Pusat', 'type' => 'office', 'is_active' => true]);
