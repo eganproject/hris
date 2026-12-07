@@ -6,6 +6,7 @@ use App\Models\Attendance;
 use App\Models\AttendanceTablet;
 use App\Models\Employee;
 use App\Models\EmployeeFaceProfile;
+use App\Models\FaceSimilarPair;
 use App\Models\Setting;
 use App\Models\TabletAttendanceLog;
 use App\Services\Tablet\TabletSettings;
@@ -120,6 +121,48 @@ class FaceTabletController extends Controller
         ]);
     }
 
+    /**
+     * Pasangan wajah mirip yang tetap disimpan HR dari tablet dengan konfirmasi
+     * "orang berbeda". HR meninjau kedua foto: tandai sudah dicek, atau hapus
+     * wajah yang salah daftar.
+     */
+    public function similar(Request $request): View
+    {
+        $scope = DataScope::forAttendance($request->user());
+        $status = $request->string('status')->toString() ?: 'open';
+        abort_unless(in_array($status, ['open', 'reviewed'], true), 404);
+
+        $employeeIds = $scope->isUnrestricted() ? null : $scope->employees()->pluck('id');
+
+        $pairs = FaceSimilarPair::query()
+            ->with(['employee.branch', 'employee.faceProfile', 'similarEmployee.faceProfile', 'tablet', 'reviewer'])
+            ->when($employeeIds !== null, fn ($q) => $q->whereIn('employee_id', $employeeIds)->whereIn('similar_employee_id', $employeeIds))
+            ->when($status === 'open', fn ($q) => $q->whereNull('reviewed_at'))
+            ->when($status === 'reviewed', fn ($q) => $q->whereNotNull('reviewed_at'))
+            ->latest()
+            ->paginate(20)
+            ->withQueryString();
+
+        return view('attendance.tablets.similar', [
+            'tab' => 'similar',
+            'status' => $status,
+            'pairs' => $pairs,
+        ]);
+    }
+
+    public function reviewSimilar(Request $request, FaceSimilarPair $pair): RedirectResponse
+    {
+        $scope = DataScope::forAttendance($request->user());
+        $scope->authorize($pair->employee);
+        $scope->authorize($pair->similarEmployee);
+
+        $pair->forceFill(['reviewed_at' => now(), 'reviewed_by' => $request->user()->id])->save();
+
+        ActivityLogger::log('face-tablets', 'face-similar-review', "Memastikan wajah {$pair->employee->full_name} dan {$pair->similarEmployee->full_name} orang berbeda.", $pair->employee);
+
+        return back()->with('status', "Ditandai sudah dicek: {$pair->employee->full_name} dan {$pair->similarEmployee->full_name} orang berbeda. Tablet tetap memakai pengecekan lebih ketat untuk pasangan ini.");
+    }
+
     public function storeTablet(Request $request): RedirectResponse
     {
         $scope = DataScope::forAttendance($request->user());
@@ -222,6 +265,8 @@ class FaceTabletController extends Controller
             'enrolled_tablet_id' => null,
             'enrolled_by' => null,
         ])->save();
+
+        FaceSimilarPair::query()->involving($employee->id)->delete();
 
         ActivityLogger::log('face-tablets', 'face-delete', "Menghapus data wajah {$employee->full_name}.", $employee);
 

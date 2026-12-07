@@ -390,6 +390,8 @@ Route::middleware('auth')->group(function () {
         // pengaturan pengenalan wajah, dan riwayat absen tablet.
         Route::get('tablets', [FaceTabletController::class, 'index'])->middleware('permission:face-tablets.view')->name('tablets.index');
         Route::get('tablets/logs', [FaceTabletController::class, 'logs'])->middleware('permission:face-tablets.view')->name('tablets.logs');
+        Route::get('tablets/similar', [FaceTabletController::class, 'similar'])->middleware('permission:face-tablets.view')->name('tablets.similar');
+        Route::patch('tablets/similar/{pair}/review', [FaceTabletController::class, 'reviewSimilar'])->middleware('permission:face-tablets.update')->name('tablets.similar.review');
         Route::get('tablets/logs/{log}/photo', [FaceTabletController::class, 'logPhoto'])->middleware('permission:face-tablets.view')->name('tablets.logs.photo');
         Route::get('tablets/faces/{employee}/photo', [FaceTabletController::class, 'facePhoto'])->middleware('permission:face-tablets.view')->name('tablets.faces.photo');
         Route::post('tablets', [FaceTabletController::class, 'storeTablet'])->middleware('permission:face-tablets.update')->name('tablets.store');

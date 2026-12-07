@@ -5,6 +5,7 @@ namespace App\Services\Tablet;
 use App\Models\Attendance;
 use App\Models\AttendanceTablet;
 use App\Models\Employee;
+use App\Models\FaceSimilarPair;
 use App\Models\TabletAttendanceLog;
 use App\Services\DefaultOfficeSchedule;
 use App\Services\Mobile\MobileAttendanceService;
@@ -48,7 +49,18 @@ class TabletSyncPayload
             ->get()
             ->groupBy('employee_id');
 
-        $rows = $employees->map(function (Employee $employee) use ($attendances, $today, $now, $sessionMinutes) {
+        // Pasangan wajah mirip: tablet memakai selisih lebih besar untuk pasangan ini.
+        $similar = [];
+        FaceSimilarPair::query()
+            ->whereIn('employee_id', $ids)
+            ->whereIn('similar_employee_id', $ids)
+            ->get(['employee_id', 'similar_employee_id'])
+            ->each(function (FaceSimilarPair $pair) use (&$similar) {
+                $similar[$pair->employee_id][] = $pair->similar_employee_id;
+                $similar[$pair->similar_employee_id][] = $pair->employee_id;
+            });
+
+        $rows = $employees->map(function (Employee $employee) use ($attendances, $today, $now, $sessionMinutes, $similar) {
             $profile = $employee->faceProfile;
             $schedule = $employee->schedules->first() ?? $this->officeSchedule->scheduleFor($employee, $today);
             $shift = ($schedule && ! $schedule->is_day_off) ? $schedule->shift : null;
@@ -69,6 +81,7 @@ class TabletSyncPayload
                 'face_model' => $profile?->embedding_model,
                 'faces' => $profile?->hasFace() ? array_values($profile->embeddings) : [],
                 'pin_hash' => $profile?->pin_hash,
+                'similar_ids' => array_values(array_unique($similar[$employee->id] ?? [])),
                 'schedule' => $shift ? [
                     'start' => substr((string) $shift->start_time, 0, 5),
                     'end' => substr((string) $shift->end_time, 0, 5),
