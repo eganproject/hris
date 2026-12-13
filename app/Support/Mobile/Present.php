@@ -116,7 +116,7 @@ final class Present
             'status_label' => $overtime->status_label,
             'tone' => $overtime->status_tone,
             'notes' => $overtime->notes,
-            'can_cancel' => $overtime->status === OvertimeApproval::STATUS_PENDING,
+            'can_cancel' => $overtime->isCancellableByEmployee(),
             'submitted_at' => ($overtime->requested_at ?? $overtime->created_at)?->toIso8601String(),
         ];
     }

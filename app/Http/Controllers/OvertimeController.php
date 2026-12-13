@@ -5,12 +5,16 @@ namespace App\Http\Controllers;
 use App\Exports\OvertimeExport;
 use App\Models\Branch;
 use App\Models\Department;
+use App\Models\Employee;
 use App\Models\OvertimeApproval;
+use App\Services\OvertimeWorkflow;
 use App\Support\DataScope;
 use App\Support\MonthInput;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 use Maatwebsite\Excel\Facades\Excel;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -20,7 +24,8 @@ class OvertimeController extends Controller
     /**
      * HR monitoring board: every overtime request in the month with its status.
      * Approvals are made by each employee's supervisor (see MyOvertimeController),
-     * so this screen is read-only — HR watches and, via the recap, pays out.
+     * so this screen mostly monitors — HR watches and, via the recap, pays out.
+     * HR can also file overtime on an employee's behalf (create/store).
      *
      * Dipersempit ke garis atasan seperti Jadwal Kerja: tiap akun hanya melihat
      * lembur bawahannya, kecuali dikecualikan lewat Kontrol Akses.
@@ -33,7 +38,7 @@ class OvertimeController extends Controller
 
         $requests = $base()
             ->when($status, fn ($q, $s) => $q->where('status', $s))
-            ->with(['employee', 'supervisor'])
+            ->with(['employee', 'supervisor', 'filer'])
             ->orderBy('work_date')
             ->paginate($perPage)
             ->withQueryString();
@@ -56,6 +61,49 @@ class OvertimeController extends Controller
             'hasNoScope' => $scope->isEmpty(),
             'hasNoTeam' => $scope->hasNoTeam(),
         ]);
+    }
+
+    /**
+     * Form HR membuat lembur atas nama karyawan. Pilihan karyawan dibatasi cakupan
+     * data pengguna (Kontrol Akses), sama seperti daftar pemantauannya.
+     */
+    public function create(Request $request): View
+    {
+        return view('attendance.overtime.create', [
+            'employees' => DataScope::forTeam($request->user())->employees()->active()
+                ->with('manager')->orderBy('full_name')->get(),
+        ]);
+    }
+
+    public function store(Request $request, OvertimeWorkflow $workflow): RedirectResponse
+    {
+        $data = $request->validate([
+            'employee_id' => ['required', 'integer', 'exists:employees,id'],
+            'work_date' => ['required', 'date', 'before_or_equal:today'],
+            'start_time' => ['required', 'date_format:H:i'],
+            'end_time' => ['required', 'date_format:H:i'],
+            'reason' => ['required', 'string', 'max:500'],
+            'mode' => ['required', Rule::in(['approve', 'supervisor'])],
+        ], [], [
+            'employee_id' => 'karyawan',
+            'work_date' => 'tanggal lembur',
+            'start_time' => 'jam mulai',
+            'end_time' => 'jam selesai',
+            'reason' => 'uraian pekerjaan',
+            'mode' => 'status',
+        ]);
+
+        $employee = Employee::findOrFail($data['employee_id']);
+        DataScope::forTeam($request->user())->authorize($employee);
+
+        $approveNow = $data['mode'] === 'approve';
+        $overtime = $workflow->fileForEmployee($employee, $data, $request->user(), $approveNow);
+
+        return redirect()
+            ->route('attendance.overtime.index', ['month' => $overtime->work_date->format('Y-m')])
+            ->with('status', $approveNow
+                ? "Lembur {$employee->full_name} dibuat dan langsung disetujui."
+                : "Lembur {$employee->full_name} dibuat dan dikirim ke atasannya untuk disetujui.");
     }
 
     /**

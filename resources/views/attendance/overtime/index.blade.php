@@ -4,7 +4,7 @@
             <div>
                 <p class="text-sm font-medium text-gray-500">Lembur · {{ $month->translatedFormat('F Y') }}</p>
                 <h1 class="mt-1 text-2xl font-semibold text-gray-950">Pemantauan Lembur</h1>
-                <p class="mt-1 text-sm text-gray-500">Lembur diajukan karyawan dan disetujui oleh atasan langsung. Halaman ini untuk memantau; lembur disetujui masuk ke rekap.</p>
+                <p class="mt-1 text-sm text-gray-500">Lembur diajukan karyawan (atau dibuatkan HR) dan disetujui oleh atasan langsung. Lembur disetujui masuk ke rekap.</p>
             </div>
             <div class="flex items-center gap-2">
                 @if ($pendingCount > 0)<x-status-badge tone="warning">{{ $pendingCount }} menunggu atasan</x-status-badge>@endif
@@ -12,6 +12,9 @@
                     <svg class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10.75 2.75a.75.75 0 0 0-1.5 0v8.69L6.53 8.72a.75.75 0 0 0-1.06 1.06l4 4a.75.75 0 0 0 1.06 0l4-4a.75.75 0 1 0-1.06-1.06l-2.72 2.72V2.75Z"/><path d="M3.5 12.75a.75.75 0 0 0-1.5 0v2.5A2.75 2.75 0 0 0 4.75 18h10.5A2.75 2.75 0 0 0 18 15.25v-2.5a.75.75 0 0 0-1.5 0v2.5c0 .69-.56 1.25-1.25 1.25H4.75c-.69 0-1.25-.56-1.25-1.25v-2.5Z"/></svg>
                     Export Excel
                 </a>
+                @can('overtime.update')
+                    <a href="{{ route('attendance.overtime.create') }}" class="rounded-md bg-primary px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-primary-hover">Buat Lembur</a>
+                @endcan
                 <a href="{{ route('attendance.overtime.recap', ['month' => $month->format('Y-m'), 'branch_id' => $branchId]) }}" class="rounded-md border border-gray-200 px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50">Rekap Lembur</a>
             </div>
         </section>
@@ -58,7 +61,7 @@
                     <tbody>
                         @forelse ($requests as $req)
                             <tr>
-                                <td><p class="font-medium text-gray-950">{{ $req->employee?->full_name }}</p><p class="mt-0.5 text-xs text-gray-500">{{ $req->employee?->employee_number }}</p></td>
+                                <td><p class="font-medium text-gray-950">{{ $req->employee?->full_name }}</p><p class="mt-0.5 text-xs text-gray-500">{{ $req->employee?->employee_number }}@if ($req->filed_by) · Dibuat HR{{ $req->filer ? ' ('.$req->filer->name.')' : '' }}@endif</p></td>
                                 <td class="text-sm text-gray-700">{{ $req->work_date->translatedFormat('D, d M') }}</td>
                                 <td class="text-sm text-gray-600">{{ $req->time_range_label ?? '—' }}</td>
                                 <td class="text-sm text-gray-700">{{ intdiv($req->requested_minutes, 60) }}j {{ $req->requested_minutes % 60 }}m</td>

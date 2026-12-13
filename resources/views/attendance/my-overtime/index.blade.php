@@ -127,7 +127,9 @@
                                     @if ($req->status === 'rejected' && $req->notes)<p class="mt-1 text-xs text-gray-400">{{ $req->notes }}</p>@endif
                                 </td>
                                 <td class="text-right">
-                                    @if ($req->status === 'pending')
+                                    @if ($req->filed_by)
+                                        <span class="text-xs text-gray-400">Dibuat HR</span>
+                                    @elseif ($req->status === 'pending')
                                         <form method="POST" action="{{ route('my-overtime.cancel', $req) }}" onsubmit="return confirm('Batalkan pengajuan lembur ini?')">@csrf @method('DELETE')<button class="text-sm text-red-600 hover:text-red-700">Batalkan</button></form>
                                     @endif
                                 </td>

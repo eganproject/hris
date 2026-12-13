@@ -48,9 +48,9 @@ class OvertimeController extends HrController
     public function destroy(OvertimeApproval $overtime): JsonResponse
     {
         abort_unless(
-            $overtime->employee_id === $this->employee()->id && $overtime->status === OvertimeApproval::STATUS_PENDING,
+            $overtime->employee_id === $this->employee()->id && $overtime->isCancellableByEmployee(),
             403,
-            'Hanya pengajuan yang masih menunggu yang bisa dibatalkan.',
+            'Hanya pengajuan yang masih menunggu dan Anda ajukan sendiri yang bisa dibatalkan.',
         );
 
         $this->workflow->cancel($overtime);
