@@ -59,8 +59,9 @@
 
         'attendance.corrections.index' => ['label' => 'Koreksi Absensi', 'parent' => 'dashboard'],
 
-        'attendance.overtime.index' => ['label' => 'Persetujuan Lembur', 'parent' => 'dashboard'],
+        'attendance.overtime.index' => ['label' => 'Pemantauan Lembur', 'parent' => 'dashboard'],
         'attendance.overtime.recap' => ['label' => 'Rekap Lembur', 'parent' => 'attendance.overtime.index'],
+        'attendance.overtime.create' => ['label' => 'Buat Lembur', 'parent' => 'attendance.overtime.index'],
 
         'access-control.index' => ['label' => 'Pengaturan Akses', 'parent' => 'dashboard'],
     ];

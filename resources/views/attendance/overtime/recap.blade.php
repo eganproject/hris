@@ -6,7 +6,7 @@
                 <h1 class="mt-1 text-2xl font-semibold text-gray-950">Rekap Lembur</h1>
                 <p class="mt-1 text-sm text-gray-500">Total lembur yang <span class="font-medium">disetujui</span> per karyawan.</p>
             </div>
-            <a href="{{ route('attendance.overtime.index', ['month' => $month->format('Y-m'), 'branch_id' => $branchId]) }}" class="rounded-md border border-gray-200 px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50">Persetujuan Lembur</a>
+            <a href="{{ route('attendance.overtime.index', ['month' => $month->format('Y-m'), 'branch_id' => $branchId]) }}" class="rounded-md border border-gray-200 px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50">Pemantauan Lembur</a>
         </section>
 
         <x-scope-notice :has-no-scope="$hasNoScope" :has-no-team="$hasNoTeam"/>
