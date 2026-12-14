@@ -191,11 +191,27 @@ class ApprovalNotifier
 
         $this->toEmployee($overtime->supervisor, new ApprovalNotification(
             title: 'Pengajuan lembur baru',
-            message: $overtime->employee?->full_name.' mengajukan lembur — '.$this->overtimePeriod($overtime).'.'
+            message: ($overtime->filed_by
+                ? 'HR mengajukan lembur atas nama '.$overtime->employee?->full_name
+                : $overtime->employee?->full_name.' mengajukan lembur').' — '.$this->overtimePeriod($overtime).'.'
                 .($overtime->reason ? ' Alasan: '.$overtime->reason : ''),
             url: route('my-overtime.index'),
             category: 'overtime',
             meta: ['for' => 'approver'],
+        ));
+    }
+
+    /** Dibuat HR dan dikirim ke atasan: karyawannya perlu tahu ada lembur atas namanya. */
+    public function overtimeFiledForEmployee(OvertimeApproval $overtime): void
+    {
+        $overtime->loadMissing('employee', 'supervisor');
+
+        $this->toEmployee($overtime->employee, new ApprovalNotification(
+            title: 'Lembur dibuat untuk Anda',
+            message: 'HR membuat pengajuan lembur atas nama Anda — '.$this->overtimePeriod($overtime)
+                .'. Menunggu keputusan '.($overtime->supervisor?->full_name ?? 'atasan').'.',
+            url: route('my-overtime.index'),
+            category: 'overtime',
         ));
     }
 

@@ -33,6 +33,7 @@ class OvertimeApproval extends Model
         'requested_minutes',
         'reason',
         'requested_at',
+        'filed_by',
         'computed_minutes',
         'approved_minutes',
         'status',
@@ -74,6 +75,13 @@ class OvertimeApproval extends Model
      * ikut terhitung di rekap bulanan yang dipakai payroll, jadi perubahan
      * retroaktif setelah hari berganti harus lewat HR, bukan diam-diam di sini.
      */
+    public function isCancellableByEmployee(): bool
+    {
+        // Lembur yang dibuat HR (perintah lembur) tidak bisa dibatalkan karyawannya
+        // sendiri; pembatalannya lewat atasan (tolak) atau HR.
+        return $this->status === self::STATUS_PENDING && $this->filed_by === null;
+    }
+
     public function isRevocable(): bool
     {
         return $this->status === self::STATUS_APPROVED
@@ -113,6 +121,12 @@ class OvertimeApproval extends Model
     public function reviewer(): BelongsTo
     {
         return $this->belongsTo(User::class, 'reviewed_by');
+    }
+
+    /** Akun HR yang membuat lembur ini atas nama karyawan; null = diajukan sendiri. */
+    public function filer(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'filed_by');
     }
 
     public function scopePending(Builder $query): void

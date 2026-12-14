@@ -5,6 +5,7 @@ use App\Models\Employee;
 use App\Models\OvertimeApproval;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Testing\TestResponse;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
 
@@ -295,4 +296,124 @@ test('an employee can file again for a date whose earlier request was rejected',
         ->and($overtime->decided_at)->toBeNull()
         ->and($overtime->reviewed_by)->toBeNull()
         ->and($overtime->approved_minutes)->toBe(0);
+});
+
+/** HR membuat lembur atas nama karyawan dari halaman Pemantauan Lembur. */
+function fileOvertimeAsHr(User $hr, Employee $employee, string $date, string $mode): TestResponse
+{
+    return test()->actingAs($hr)->post('/attendance/overtime', [
+        'employee_id' => $employee->id,
+        'work_date' => $date,
+        'start_time' => '17:00',
+        'end_time' => '19:00',
+        'reason' => 'Perintah lembur stok opname.',
+        'mode' => $mode,
+    ]);
+}
+
+test('HR can open the create overtime form and see the employee', function () {
+    overtimeStaff(90);
+
+    $this->actingAs(overtimeHr())->get('/attendance/overtime/create')
+        ->assertOk()
+        ->assertSee('Budi')
+        ->assertSee('atasan: Sari Atasan');
+
+    $this->actingAs(overtimeHr())->get('/attendance/overtime')->assertSee('Buat Lembur');
+});
+
+test('HR can file overtime for an employee and approve it right away', function () {
+    [$employeeUser, $employee, , $date] = overtimeStaff(90);
+    $hr = overtimeHr();
+
+    fileOvertimeAsHr($hr, $employee, $date, 'approve')->assertRedirect();
+
+    $overtime = OvertimeApproval::query()->where('employee_id', $employee->id)->firstOrFail();
+
+    expect($overtime->status)->toBe('approved')
+        ->and($overtime->approved_minutes)->toBe(120)
+        ->and($overtime->reviewed_by)->toBe($hr->id)
+        ->and($overtime->filed_by)->toBe($hr->id)
+        ->and($overtime->decided_at)->not->toBeNull();
+
+    expect($employeeUser->notifications()->latest()->first()->data['message'])->toContain('disetujui oleh HR');
+
+    $this->actingAs($hr)->get('/attendance/overtime/recap?month='.now()->format('Y-m'))->assertSee('Budi');
+});
+
+test('HR can file overtime for an employee and send it to the supervisor', function () {
+    [$employeeUser, $employee, $supervisorUser, $date] = overtimeStaff(90);
+    $hr = overtimeHr();
+
+    fileOvertimeAsHr($hr, $employee, $date, 'supervisor')->assertRedirect();
+
+    $overtime = OvertimeApproval::query()->where('employee_id', $employee->id)->firstOrFail();
+
+    expect($overtime->status)->toBe('pending')
+        ->and($overtime->supervisor_id)->toBe($employee->manager_id)
+        ->and($overtime->filed_by)->toBe($hr->id)
+        ->and($overtime->reviewed_by)->toBeNull();
+
+    expect($supervisorUser->notifications()->latest()->first()->data['message'])->toContain('HR mengajukan lembur atas nama Budi');
+    expect($employeeUser->notifications()->latest()->first()->data['title'])->toBe('Lembur dibuat untuk Anda');
+
+    // Atasan memutuskannya seperti pengajuan biasa.
+    $this->actingAs($supervisorUser)->patch("/my-overtime/{$overtime->id}/approve")->assertRedirect('/my-overtime');
+    expect($overtime->fresh()->status)->toBe('approved');
+});
+
+test('an employee cannot cancel overtime that HR filed for them', function () {
+    [$employeeUser, $employee, , $date] = overtimeStaff(90);
+
+    fileOvertimeAsHr(overtimeHr(), $employee, $date, 'supervisor')->assertRedirect();
+    $overtime = OvertimeApproval::query()->where('employee_id', $employee->id)->firstOrFail();
+
+    $this->actingAs($employeeUser)->get('/my-overtime')->assertSee('Dibuat HR');
+    $this->actingAs($employeeUser)->delete("/my-overtime/{$overtime->id}")->assertForbidden();
+    expect($overtime->fresh())->not->toBeNull();
+});
+
+test('sending to the supervisor needs the employee to have one', function () {
+    [, $employee, , $date] = overtimeStaff(90);
+    $employee->update(['manager_id' => null]);
+
+    fileOvertimeAsHr(overtimeHr(), $employee, $date, 'supervisor')->assertSessionHasErrors('mode');
+    expect(OvertimeApproval::query()->count())->toBe(0);
+
+    // Langsung disetujui tetap bisa walau belum ada atasan.
+    fileOvertimeAsHr(overtimeHr(), $employee, $date, 'approve')->assertSessionHasNoErrors();
+    expect(OvertimeApproval::query()->first()->status)->toBe('approved');
+});
+
+test('HR cannot directly approve their own overtime', function () {
+    [, $employee, , $date] = overtimeStaff(90);
+    $hr = overtimeHr();
+    $employee->update(['user_id' => $hr->id]);
+
+    fileOvertimeAsHr($hr, $employee, $date, 'approve')->assertSessionHasErrors('mode');
+    expect(OvertimeApproval::query()->count())->toBe(0);
+});
+
+test('HR cannot file a second overtime for the same date', function () {
+    [$employeeUser, $employee, , $date] = overtimeStaff(90);
+    requestOvertime($employeeUser, $date);
+
+    fileOvertimeAsHr(overtimeHr(), $employee, $date, 'approve')->assertSessionHasErrors('work_date');
+});
+
+test('HR cannot file overtime for an employee outside their data scope', function () {
+    [, $employee, , $date] = overtimeStaff(90);
+    $hr = overtimeHr();
+    // Dipersempit ke bawahan sendiri (tanpa pengecualian Kontrol Akses): Budi bukan bawahannya.
+    $hr->forceFill(['bypass_team_scope' => false])->save();
+
+    fileOvertimeAsHr($hr, $employee, $date, 'approve')->assertForbidden();
+    $this->actingAs($hr)->get('/attendance/overtime/create')->assertDontSee('Budi');
+});
+
+test('a user without overtime update permission cannot file overtime for others', function () {
+    [$employeeUser, $employee, , $date] = overtimeStaff(90);
+
+    fileOvertimeAsHr($employeeUser, $employee, $date, 'approve')->assertForbidden();
+    $this->actingAs($employeeUser)->get('/attendance/overtime/create')->assertForbidden();
 });

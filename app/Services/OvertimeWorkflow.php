@@ -30,6 +30,59 @@ class OvertimeWorkflow
             ]);
         }
 
+        $overtime = $this->store($employee, $data, 'Anda sudah mengajukan lembur untuk tanggal ini.');
+
+        app(ApprovalNotifier::class)->overtimeRequested($overtime);
+
+        return $overtime;
+    }
+
+    /**
+     * HR membuat lembur atas nama karyawan. HR memilih tiap kali: langsung disetujui
+     * (masuk rekap saat itu juga, tercatat diputuskan HR) atau dikirim ke atasan
+     * karyawan untuk diputuskan seperti pengajuan biasa.
+     *
+     * @param  array{work_date:string, start_time:string, end_time:string, reason:string}  $data
+     *
+     * @throws ValidationException
+     */
+    public function fileForEmployee(Employee $employee, array $data, User $actor, bool $approveNow): OvertimeApproval
+    {
+        if (! $approveNow && ! $employee->manager_id) {
+            throw ValidationException::withMessages([
+                'mode' => 'Atasan langsung karyawan ini belum diatur, jadi tidak bisa dikirim ke atasan. Pilih "Langsung disetujui" atau atur atasannya dulu.',
+            ]);
+        }
+
+        // Pemisahan wewenang, sama seperti persetujuan atasan: lembur sendiri tidak
+        // boleh disetujui sendiri.
+        if ($approveNow && $employee->user_id !== null && $employee->user_id === $actor->id) {
+            throw ValidationException::withMessages([
+                'mode' => 'Anda tidak bisa langsung menyetujui lembur Anda sendiri. Pilih "Kirim ke atasan".',
+            ]);
+        }
+
+        $overtime = $this->store($employee, $data, 'Karyawan ini sudah punya pengajuan lembur untuk tanggal ini.', $actor);
+
+        if ($approveNow) {
+            $this->approve($overtime, $actor, null, 'HR');
+        } else {
+            app(ApprovalNotifier::class)->overtimeRequested($overtime);
+            app(ApprovalNotifier::class)->overtimeFiledForEmployee($overtime);
+        }
+
+        return $overtime;
+    }
+
+    /**
+     * Aturan bersama pengajuan: durasi wajar dan satu pengajuan per tanggal.
+     *
+     * @param  array{work_date:string, start_time:string, end_time:string, reason:string}  $data
+     *
+     * @throws ValidationException
+     */
+    private function store(Employee $employee, array $data, string $duplicateMessage, ?User $filer = null): OvertimeApproval
+    {
         $minutes = OvertimeApproval::minutesBetween($data['start_time'], $data['end_time']);
 
         if ($minutes <= 0) {
@@ -50,7 +103,7 @@ class OvertimeWorkflow
             ->first();
 
         if ($existing && $existing->status !== OvertimeApproval::STATUS_REJECTED) {
-            throw ValidationException::withMessages(['work_date' => 'Anda sudah mengajukan lembur untuk tanggal ini.']);
+            throw ValidationException::withMessages(['work_date' => $duplicateMessage]);
         }
 
         $computed = (int) (Attendance::query()
@@ -61,7 +114,7 @@ class OvertimeWorkflow
         // Pengajuan yang pernah ditolak boleh diperbaiki dan diajukan ulang: barisnya
         // dipakai ulang (insert baru menabrak unique key) dan jejak keputusan lama
         // dibersihkan agar catatan penolakan sebelumnya tidak ikut terbawa.
-        $overtime = OvertimeApproval::query()->updateOrCreate([
+        return OvertimeApproval::query()->updateOrCreate([
             'employee_id' => $employee->id,
             'work_date' => $data['work_date'],
         ], [
@@ -71,6 +124,7 @@ class OvertimeWorkflow
             'requested_minutes' => $minutes,
             'reason' => $data['reason'],
             'requested_at' => now(),
+            'filed_by' => $filer?->id,
             'computed_minutes' => $computed,
             'approved_minutes' => 0,
             'status' => OvertimeApproval::STATUS_PENDING,
@@ -78,10 +132,6 @@ class OvertimeWorkflow
             'decided_at' => null,
             'notes' => null,
         ]);
-
-        app(ApprovalNotifier::class)->overtimeRequested($overtime);
-
-        return $overtime;
     }
 
     public function cancel(OvertimeApproval $overtime): void

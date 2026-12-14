@@ -81,7 +81,7 @@ class MyOvertimeController extends Controller
     {
         $employee = $this->employee();
 
-        abort_unless($overtime->employee_id === $employee->id && $overtime->status === OvertimeApproval::STATUS_PENDING, 403);
+        abort_unless($overtime->employee_id === $employee->id && $overtime->isCancellableByEmployee(), 403);
 
         $this->workflow->cancel($overtime);
 

@@ -408,8 +408,11 @@ Route::middleware('auth')->group(function () {
         Route::patch('corrections/{correction}/reject', [AttendanceCorrectionController::class, 'reject'])->middleware('permission:corrections.update')->name('corrections.reject');
 
         // Overtime is submitted by employees and approved by their supervisor (see the
-        // my-overtime routes below). HR only monitors and recaps the approved totals.
+        // my-overtime routes below). HR monitors and recaps the approved totals, and
+        // can file overtime on an employee's behalf (approved now or sent to the supervisor).
         Route::get('overtime', [OvertimeController::class, 'index'])->middleware('permission:overtime.view')->name('overtime.index');
+        Route::get('overtime/create', [OvertimeController::class, 'create'])->middleware('permission:overtime.update')->name('overtime.create');
+        Route::post('overtime', [OvertimeController::class, 'store'])->middleware('permission:overtime.update')->name('overtime.store');
         Route::get('overtime/export', [OvertimeController::class, 'export'])->middleware('permission:overtime.view')->name('overtime.export');
         Route::get('overtime/recap', [OvertimeController::class, 'recap'])->middleware('permission:overtime.view')->name('overtime.recap');
 
