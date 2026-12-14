@@ -1,21 +1,29 @@
 <x-layouts.app title="Pemantauan Lembur - {{ config('app.name', 'HRIS') }}" heading="Pemantauan Lembur">
     <div class="mx-auto max-w-6xl space-y-6">
-        <section class="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
-            <div>
+        <section class="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+            <div class="min-w-0">
                 <p class="text-sm font-medium text-gray-500">Lembur · {{ $month->translatedFormat('F Y') }}</p>
                 <h1 class="mt-1 text-2xl font-semibold text-gray-950">Pemantauan Lembur</h1>
-                <p class="mt-1 text-sm text-gray-500">Lembur diajukan karyawan (atau dibuatkan HR) dan disetujui oleh atasan langsung. Lembur disetujui masuk ke rekap.</p>
+                <p class="mt-1 text-sm text-gray-500">Lembur diajukan karyawan (atau dibuatkan HR) dan disetujui atasan langsung. Lembur yang disetujui masuk ke rekap.</p>
+                @if ($pendingCount > 0)
+                    <x-status-badge tone="warning" class="mt-3">{{ $pendingCount }} menunggu atasan</x-status-badge>
+                @endif
             </div>
-            <div class="flex items-center gap-2">
-                @if ($pendingCount > 0)<x-status-badge tone="warning">{{ $pendingCount }} menunggu atasan</x-status-badge>@endif
-                <a href="{{ route('attendance.overtime.export', request()->except(['page', 'per_page'])) }}" class="inline-flex items-center gap-2 rounded-md bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white shadow-xs hover:bg-emerald-700" title="Unduh Excel sesuai bulan & filter yang sedang tampil">
+            <div class="flex shrink-0 flex-wrap items-center gap-2">
+                <a href="{{ route('attendance.overtime.recap', ['month' => $month->format('Y-m'), 'branch_id' => $branchId]) }}" class="inline-flex items-center gap-2 whitespace-nowrap rounded-md border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">
+                    <svg class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M15.5 2A1.5 1.5 0 0 0 14 3.5v13a1.5 1.5 0 0 0 1.5 1.5h1a1.5 1.5 0 0 0 1.5-1.5v-13A1.5 1.5 0 0 0 16.5 2h-1ZM9.5 6A1.5 1.5 0 0 0 8 7.5v9A1.5 1.5 0 0 0 9.5 18h1a1.5 1.5 0 0 0 1.5-1.5v-9A1.5 1.5 0 0 0 10.5 6h-1ZM3.5 10A1.5 1.5 0 0 0 2 11.5v5A1.5 1.5 0 0 0 3.5 18h1A1.5 1.5 0 0 0 6 16.5v-5A1.5 1.5 0 0 0 4.5 10h-1Z"/></svg>
+                    Rekap Lembur
+                </a>
+                <a href="{{ route('attendance.overtime.export', request()->except(['page', 'per_page'])) }}" class="inline-flex items-center gap-2 whitespace-nowrap rounded-md bg-emerald-600 px-3 py-2 text-sm font-medium text-white shadow-xs hover:bg-emerald-700" title="Unduh Excel sesuai bulan & filter yang sedang tampil">
                     <svg class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10.75 2.75a.75.75 0 0 0-1.5 0v8.69L6.53 8.72a.75.75 0 0 0-1.06 1.06l4 4a.75.75 0 0 0 1.06 0l4-4a.75.75 0 1 0-1.06-1.06l-2.72 2.72V2.75Z"/><path d="M3.5 12.75a.75.75 0 0 0-1.5 0v2.5A2.75 2.75 0 0 0 4.75 18h10.5A2.75 2.75 0 0 0 18 15.25v-2.5a.75.75 0 0 0-1.5 0v2.5c0 .69-.56 1.25-1.25 1.25H4.75c-.69 0-1.25-.56-1.25-1.25v-2.5Z"/></svg>
                     Export Excel
                 </a>
                 @can('overtime.update')
-                    <a href="{{ route('attendance.overtime.create') }}" class="rounded-md bg-primary px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-primary-hover">Buat Lembur</a>
+                    <a href="{{ route('attendance.overtime.create') }}" class="inline-flex items-center gap-2 whitespace-nowrap rounded-md bg-primary px-3 py-2 text-sm font-semibold text-white shadow-xs hover:bg-primary-hover">
+                        <svg class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10.75 4.75a.75.75 0 0 0-1.5 0v4.5h-4.5a.75.75 0 0 0 0 1.5h4.5v4.5a.75.75 0 0 0 1.5 0v-4.5h4.5a.75.75 0 0 0 0-1.5h-4.5v-4.5Z"/></svg>
+                        Buat Lembur
+                    </a>
                 @endcan
-                <a href="{{ route('attendance.overtime.recap', ['month' => $month->format('Y-m'), 'branch_id' => $branchId]) }}" class="rounded-md border border-gray-200 px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50">Rekap Lembur</a>
             </div>
         </section>
 
@@ -26,11 +34,11 @@
         <x-scope-notice :has-no-scope="$hasNoScope" :has-no-team="$hasNoTeam"/>
 
         <section class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-            <form method="GET" action="{{ route('attendance.overtime.index') }}" class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5 lg:items-end">
-                <div class="flex items-center gap-2">
-                    <a href="{{ route('attendance.overtime.index', array_merge(request()->query(), ['month' => $prevMonth])) }}" class="rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-600 hover:bg-gray-50">‹</a>
-                    <input type="month" name="month" value="{{ $month->format('Y-m') }}" onchange="this.form.submit()" class="w-full rounded-md border border-gray-300 px-3 py-2 text-sm shadow-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/20">
-                    <a href="{{ route('attendance.overtime.index', array_merge(request()->query(), ['month' => $nextMonth])) }}" class="rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-600 hover:bg-gray-50">›</a>
+            <form method="GET" action="{{ route('attendance.overtime.index') }}" class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6 lg:items-end">
+                <div class="flex items-center gap-2 lg:col-span-2">
+                    <a href="{{ route('attendance.overtime.index', array_merge(request()->query(), ['month' => $prevMonth])) }}" class="shrink-0 rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-600 hover:bg-gray-50" title="Bulan sebelumnya">‹</a>
+                    <input type="month" name="month" value="{{ $month->format('Y-m') }}" onchange="this.form.submit()" class="min-w-0 flex-1 rounded-md border border-gray-300 px-3 py-2 text-sm shadow-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/20">
+                    <a href="{{ route('attendance.overtime.index', array_merge(request()->query(), ['month' => $nextMonth])) }}" class="shrink-0 rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-600 hover:bg-gray-50" title="Bulan berikutnya">›</a>
                 </div>
                 <select name="status" onchange="this.form.submit()" class="rounded-md border border-gray-300 px-3 py-2 text-sm shadow-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/20">
                     <option value="">Semua status</option>

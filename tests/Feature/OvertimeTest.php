@@ -149,7 +149,7 @@ test('the overtime approval and recap pages render', function () {
     $hr = overtimeHr();
     overtimeStaff(90);
 
-    $this->actingAs($hr)->get('/attendance/overtime')->assertOk()->assertSee('Persetujuan Lembur');
+    $this->actingAs($hr)->get('/attendance/overtime')->assertOk()->assertSee('Pemantauan Lembur');
     $this->actingAs($hr)->get('/attendance/overtime/recap')->assertOk()->assertSee('Rekap Lembur');
 });
 
