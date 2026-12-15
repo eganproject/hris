@@ -6,6 +6,7 @@ use App\Enums\LeaveRequestStatus;
 use App\Models\Employee;
 use App\Models\LeaveRequest;
 use App\Models\OvertimeApproval;
+use App\Models\ShiftSwapRequest;
 use App\Support\ApprovalNotifier;
 
 /**
@@ -21,7 +22,7 @@ use App\Support\ApprovalNotifier;
 class ApproverRouting
 {
     /**
-     * @return int jumlah pengajuan (cuti/izin/sakit + lembur) yang dipindahkan
+     * @return int jumlah pengajuan (cuti/izin/sakit + lembur + tukar jadwal) yang dipindahkan
      */
     public function reroutePending(Employee $employee, bool $notify = true): int
     {
@@ -72,6 +73,20 @@ class ApproverRouting
 
             if ($notify && $managerId) {
                 app(ApprovalNotifier::class)->overtimeRequested($overtime->fresh());
+            }
+        }
+
+        // Tukar jadwal yang sudah diterima rekan, diajukan karyawan ini.
+        $swaps = ShiftSwapRequest::query()
+            ->where('requester_id', $employee->id)
+            ->awaitingDecision()
+            ->get();
+
+        foreach ($swaps as $swap) {
+            $swap->setRelation('requester', $employee);
+
+            if (app(ShiftSwapService::class)->reroute($swap, $notify)) {
+                $moved++;
             }
         }
 

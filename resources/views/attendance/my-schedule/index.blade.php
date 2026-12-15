@@ -13,6 +13,35 @@
             <div class="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{{ session('status') }}</div>
         @endif
 
+        @if (session('error'))
+            <div class="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{{ session('error') }}</div>
+        @endif
+
+        {{-- Sebagai atasan: tukar jadwal bawahan yang sudah diterima rekannya. --}}
+        @if ($teamPending->isNotEmpty())
+            <section class="overflow-hidden rounded-lg border border-amber-200 bg-amber-50 shadow-sm">
+                <div class="border-b border-amber-200 px-5 py-3">
+                    <h2 class="text-sm font-semibold text-amber-900">Persetujuan Tim ({{ $teamPending->count() }})</h2>
+                    <p class="text-xs text-gray-600">Rekan sudah menerima. Menyetujui langsung menerapkan perubahan ke jadwal keduanya.</p>
+                </div>
+                <div class="divide-y divide-amber-100">
+                    @foreach ($teamPending as $req)
+                        <div class="flex flex-col gap-2 px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
+                            <div class="text-sm">
+                                <p class="font-medium text-gray-900">{{ $req->requester?->full_name }} ⇄ {{ $req->partner?->full_name }} — {{ $req->type_label }}</p>
+                                <p class="text-xs text-gray-600">{{ $req->requester_date->translatedFormat('D, d M') }}@if ($req->partner_date) ⇄ {{ $req->partner_date->translatedFormat('D, d M') }}@endif @if ($req->reason)· "{{ $req->reason }}"@endif</p>
+                                <x-swap-attachment :swap="$req" class="mt-1.5" />
+                            </div>
+                            <div class="flex gap-2">
+                                <form method="POST" action="{{ route('my-schedule.swaps.approve', $req) }}" onsubmit="return confirm('Setujui & terapkan tukar jadwal?')">@csrf @method('PATCH')<button class="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700">Setujui</button></form>
+                                <form method="POST" action="{{ route('my-schedule.swaps.reject', $req) }}">@csrf @method('PATCH')<button class="rounded-md border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50">Tolak</button></form>
+                            </div>
+                        </div>
+                    @endforeach
+                </div>
+            </section>
+        @endif
+
         {{-- Partner requests awaiting my response --}}
         @if ($pendingForMe->isNotEmpty())
             <section class="overflow-hidden rounded-lg border border-amber-200 bg-amber-50 shadow-sm">
@@ -124,7 +153,7 @@
                                     @endif
                                 </td>
                                 <td class="text-right">
-                                    @if ($mine && ($req->isPendingPartner() || $req->isPendingHr()))
+                                    @if ($mine && ! $req->isSettled())
                                         <form method="POST" action="{{ route('my-schedule.swaps.cancel', $req) }}" onsubmit="return confirm('Batalkan pengajuan?')">@csrf @method('DELETE')<button class="text-sm text-red-600 hover:text-red-700">Batalkan</button></form>
                                     @else
                                         <span class="text-gray-300">—</span>

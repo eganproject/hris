@@ -529,6 +529,8 @@ Route::middleware('auth')->group(function () {
         Route::get('/', [MyScheduleController::class, 'index'])->name('index');
         Route::post('swaps', [MyScheduleController::class, 'store'])->name('swaps.store');
         Route::patch('swaps/{swap}/respond', [MyScheduleController::class, 'respond'])->name('swaps.respond');
+        Route::patch('swaps/{swap}/approve', [MyScheduleController::class, 'approve'])->name('swaps.approve');
+        Route::patch('swaps/{swap}/reject', [MyScheduleController::class, 'reject'])->name('swaps.reject');
         Route::delete('swaps/{swap}', [MyScheduleController::class, 'cancel'])->name('swaps.cancel');
     });
 

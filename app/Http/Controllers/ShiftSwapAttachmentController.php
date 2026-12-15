@@ -35,8 +35,9 @@ class ShiftSwapAttachmentController extends Controller
     }
 
     /**
-     * Tiga pihak yang berkepentingan: yang mengajukan, rekan yang dimintai persetujuan,
-     * dan HR yang berwenang atas cakupan data karyawan tersebut.
+     * Pihak yang berkepentingan: yang mengajukan, rekan yang dimintai persetujuan,
+     * atasan yang diminta memutuskan, dan HR yang berwenang atas cakupan data
+     * karyawan tersebut.
      */
     private function mayView(?User $user, ShiftSwapRequest $swap): bool
     {
@@ -46,7 +47,7 @@ class ShiftSwapAttachmentController extends Controller
 
         $employeeId = $user->employee?->id;
 
-        if ($employeeId !== null && in_array($employeeId, [$swap->requester_id, $swap->partner_id], true)) {
+        if ($employeeId !== null && in_array($employeeId, [$swap->requester_id, $swap->partner_id, $swap->supervisor_id], true)) {
             return true;
         }
 

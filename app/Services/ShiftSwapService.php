@@ -149,19 +149,81 @@ class ShiftSwapService
 
     public function partnerRespond(ShiftSwapRequest $request, bool $accept): void
     {
+        if (! $accept) {
+            $request->forceFill([
+                'status' => ShiftSwapRequest::STATUS_REJECTED,
+                'partner_responded_at' => now(),
+            ])->save();
+
+            app(ApprovalNotifier::class)->swapRejectedByPartner($request);
+
+            return;
+        }
+
+        $supervisorId = $this->supervisorIdFor($request);
+
         $request->forceFill([
-            'status' => $accept ? ShiftSwapRequest::STATUS_PENDING_HR : ShiftSwapRequest::STATUS_REJECTED,
+            'status' => $supervisorId ? ShiftSwapRequest::STATUS_PENDING_SUPERVISOR : ShiftSwapRequest::STATUS_PENDING_HR,
+            'supervisor_id' => $supervisorId,
             'partner_responded_at' => now(),
         ])->save();
 
-        if ($accept) {
-            app(ApprovalNotifier::class)->swapPendingHr($request);
+        $this->notifyApprover($request);
+    }
+
+    /**
+     * Atasan langsung si pengaju yang memutuskan. null (→ HR yang memutuskan) bila
+     * pengaju tidak punya atasan, atau atasannya adalah rekan tukarnya sendiri —
+     * pihak yang terlibat tidak boleh memutuskan permintaannya sendiri.
+     */
+    public function supervisorIdFor(ShiftSwapRequest $request): ?int
+    {
+        $managerId = $request->requester?->manager_id;
+
+        if (! $managerId || $managerId === $request->requester_id || $managerId === $request->partner_id) {
+            return null;
+        }
+
+        return $managerId;
+    }
+
+    /**
+     * Arahkan ulang permintaan yang menunggu keputusan ke atasan pengaju yang
+     * berlaku sekarang (dipanggil saat atasan karyawan diganti).
+     */
+    public function reroute(ShiftSwapRequest $request, bool $notify = true): bool
+    {
+        $supervisorId = $this->supervisorIdFor($request);
+        $status = $supervisorId ? ShiftSwapRequest::STATUS_PENDING_SUPERVISOR : ShiftSwapRequest::STATUS_PENDING_HR;
+
+        if ($request->supervisor_id === $supervisorId && $request->status === $status) {
+            return false;
+        }
+
+        $request->forceFill(['supervisor_id' => $supervisorId, 'status' => $status])->save();
+
+        if ($notify) {
+            $this->notifyApprover($request->fresh());
+        }
+
+        return true;
+    }
+
+    private function notifyApprover(ShiftSwapRequest $request): void
+    {
+        if ($request->isPendingSupervisor()) {
+            app(ApprovalNotifier::class)->swapPendingSupervisor($request);
         } else {
-            app(ApprovalNotifier::class)->swapRejectedByPartner($request);
+            app(ApprovalNotifier::class)->swapPendingHr($request);
         }
     }
 
-    public function hrApprove(ShiftSwapRequest $request, ?string $notes = null): array
+    /**
+     * Setujui & terapkan. $decidedBy = 'atasan' atau 'HR' (untuk teks notifikasi).
+     *
+     * @return array<int, string> daftar bentrok (kosong = berhasil diterapkan)
+     */
+    public function approve(ShiftSwapRequest $request, ?string $notes = null, string $decidedBy = 'atasan'): array
     {
         $conflicts = $this->conflicts(
             $request->type,
@@ -178,8 +240,8 @@ class ShiftSwapService
         // Menyetujui satu tukar jadwal menulis sampai empat override sekaligus (lihat
         // apply()) lalu menyimpan statusnya. Tanpa transaksi, kegagalan di tengah
         // meninggalkan roster dua karyawan tertukar setengah sementara permintaannya
-        // masih menunggu HR — dan penekanan "Setujui" berikutnya akan menerapkannya
-        // untuk kedua kalinya di atas jadwal yang sudah berubah.
+        // masih menunggu keputusan — dan penekanan "Setujui" berikutnya akan
+        // menerapkannya untuk kedua kalinya di atas jadwal yang sudah berubah.
         DB::transaction(function () use ($request, $notes) {
             $this->apply($request);
 
@@ -193,12 +255,12 @@ class ShiftSwapService
 
         // Diberitahukan setelah commit: notifikasi tidak boleh terkirim untuk
         // persetujuan yang ternyata di-rollback.
-        app(ApprovalNotifier::class)->swapDecidedByHr($request);
+        app(ApprovalNotifier::class)->swapDecided($request, $decidedBy);
 
         return [];
     }
 
-    public function hrReject(ShiftSwapRequest $request, ?string $notes = null): void
+    public function reject(ShiftSwapRequest $request, ?string $notes = null, string $decidedBy = 'atasan'): void
     {
         $request->forceFill([
             'status' => ShiftSwapRequest::STATUS_REJECTED,
@@ -207,16 +269,16 @@ class ShiftSwapService
             'decision_notes' => $notes,
         ])->save();
 
-        app(ApprovalNotifier::class)->swapDecidedByHr($request);
+        app(ApprovalNotifier::class)->swapDecided($request, $decidedBy);
     }
 
     public function cancel(ShiftSwapRequest $request): void
     {
-        $wasPendingHr = $request->isPendingHr();
+        $previous = $request->status;
 
         $request->forceFill(['status' => ShiftSwapRequest::STATUS_CANCELLED])->save();
 
-        app(ApprovalNotifier::class)->swapCancelled($request, $wasPendingHr);
+        app(ApprovalNotifier::class)->swapCancelled($request, $previous);
     }
 
     /**

@@ -6,6 +6,7 @@ use App\Enums\LeaveRequestStatus;
 use App\Models\Employee;
 use App\Models\LeaveRequest;
 use App\Models\OvertimeApproval;
+use App\Models\ShiftSwapRequest;
 use App\Support\Mobile\Present;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -109,7 +110,9 @@ class ProfileController extends HrController
             'pending_approvals' => LeaveRequest::query()->where('supervisor_id', $employeeId)
                 ->where('status', LeaveRequestStatus::PendingSupervisor->value)->count()
                 + OvertimeApproval::query()->where('supervisor_id', $employeeId)
-                    ->where('status', OvertimeApproval::STATUS_PENDING)->count(),
+                    ->where('status', OvertimeApproval::STATUS_PENDING)->count()
+                + ShiftSwapRequest::query()->where('supervisor_id', $employeeId)
+                    ->where('status', ShiftSwapRequest::STATUS_PENDING_SUPERVISOR)->count(),
             'team_size' => Employee::query()->active()->whereIn('id', $this->teamIds($leader))->count(),
         ];
     }

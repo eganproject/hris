@@ -10,6 +10,13 @@ class ShiftSwapRequest extends Model
 {
     public const STATUS_PENDING_PARTNER = 'pending_partner';
 
+    /** Rekan sudah menerima, menunggu atasan langsung si pengaju. */
+    public const STATUS_PENDING_SUPERVISOR = 'pending_supervisor';
+
+    /**
+     * Jalan keluar: pengaju tidak punya atasan (atau atasannya adalah rekan
+     * tukarnya sendiri), jadi HR yang memutuskan.
+     */
     public const STATUS_PENDING_HR = 'pending_hr';
 
     public const STATUS_APPROVED = 'approved';
@@ -38,6 +45,7 @@ class ShiftSwapRequest extends Model
         'attachment_size',
         'status',
         'partner_responded_at',
+        'supervisor_id',
         'reviewed_by',
         'decided_at',
         'decision_notes',
@@ -88,6 +96,12 @@ class ShiftSwapRequest extends Model
         return $this->belongsTo(Employee::class, 'partner_id');
     }
 
+    /** Atasan langsung pengaju yang diminta memutuskan. */
+    public function supervisor(): BelongsTo
+    {
+        return $this->belongsTo(Employee::class, 'supervisor_id');
+    }
+
     public function reviewer(): BelongsTo
     {
         return $this->belongsTo(User::class, 'reviewed_by');
@@ -96,6 +110,17 @@ class ShiftSwapRequest extends Model
     public function isPendingPartner(): bool
     {
         return $this->status === self::STATUS_PENDING_PARTNER;
+    }
+
+    public function isPendingSupervisor(): bool
+    {
+        return $this->status === self::STATUS_PENDING_SUPERVISOR;
+    }
+
+    /** Rekan sudah menerima; tinggal keputusan atasan (atau HR bila tanpa atasan). */
+    public function isAwaitingDecision(): bool
+    {
+        return in_array($this->status, self::DECISION_STATUSES, true);
     }
 
     public function isPendingHr(): bool
@@ -108,8 +133,16 @@ class ShiftSwapRequest extends Model
         $query->where('status', self::STATUS_PENDING_HR);
     }
 
+    public function scopeAwaitingDecision(Builder $query): void
+    {
+        $query->whereIn('status', self::DECISION_STATUSES);
+    }
+
+    /** Status setelah rekan menerima: menunggu atasan, atau HR bila tanpa atasan. */
+    public const DECISION_STATUSES = [self::STATUS_PENDING_SUPERVISOR, self::STATUS_PENDING_HR];
+
     /** Status yang masih menunggu keputusan siapa pun. */
-    public const ACTIVE_STATUSES = [self::STATUS_PENDING_PARTNER, self::STATUS_PENDING_HR];
+    public const ACTIVE_STATUSES = [self::STATUS_PENDING_PARTNER, self::STATUS_PENDING_SUPERVISOR, self::STATUS_PENDING_HR];
 
     public function isSettled(): bool
     {
@@ -147,6 +180,7 @@ class ShiftSwapRequest extends Model
     {
         return match ($this->status) {
             self::STATUS_PENDING_PARTNER => 'Menunggu Rekan',
+            self::STATUS_PENDING_SUPERVISOR => 'Menunggu Atasan',
             self::STATUS_PENDING_HR => 'Menunggu HR',
             self::STATUS_APPROVED => 'Disetujui',
             self::STATUS_REJECTED => 'Ditolak',
@@ -158,7 +192,7 @@ class ShiftSwapRequest extends Model
     public function getStatusToneAttribute(): string
     {
         return match ($this->status) {
-            self::STATUS_PENDING_PARTNER, self::STATUS_PENDING_HR => 'warning',
+            self::STATUS_PENDING_PARTNER, self::STATUS_PENDING_SUPERVISOR, self::STATUS_PENDING_HR => 'warning',
             self::STATUS_APPROVED => 'success',
             self::STATUS_REJECTED => 'danger',
             self::STATUS_CANCELLED => 'neutral',

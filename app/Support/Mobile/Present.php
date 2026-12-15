@@ -144,7 +144,7 @@ final class Present
             'status' => $swap->status,
             'status_label' => $swap->status_label,
             'tone' => $swap->status_tone,
-            'can_cancel' => $role === 'requester' && ($swap->isPendingPartner() || $swap->isPendingHr()),
+            'can_cancel' => $role === 'requester' && ! $swap->isSettled(),
             'can_respond' => $role === 'partner' && $swap->isPendingPartner(),
             'submitted_at' => $swap->created_at?->toIso8601String(),
         ];
