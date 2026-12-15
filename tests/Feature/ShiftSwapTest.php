@@ -265,7 +265,7 @@ test('a failure midway through applying a swap leaves nothing behind', function 
 
     $this->actingAs($hr);
 
-    expect(fn () => app(ShiftSwapService::class)->hrApprove($swap))
+    expect(fn () => app(ShiftSwapService::class)->approve($swap))
         ->toThrow(RuntimeException::class);
 
     expect($generator->calls)->toBe(3);
@@ -276,4 +276,138 @@ test('a failure midway through applying a swap leaves nothing behind', function 
         ->and((bool) EmployeeSchedule::query()->where('employee_id', $me->id)->where('work_date', $d2)->value('is_day_off'))->toBeTrue()
         ->and((bool) EmployeeSchedule::query()->where('employee_id', $partner->id)->where('work_date', $d1)->value('is_day_off'))->toBeTrue()
         ->and(EmployeeSchedule::query()->where('employee_id', $partner->id)->where('work_date', $d2)->value('shift_id'))->toBe($siang->id);
+});
+
+/*
+ * Persetujuan atasan: setelah rekan menerima, atasan langsung pengaju yang memutuskan.
+ * HR hanya jalan keluar bila pengaju tanpa atasan (atau atasannya adalah rekannya).
+ */
+
+test('the partner accepts and it goes to the requester\'s supervisor, not HR', function () {
+    $pagi = Shift::query()->create(['code' => 'PG', 'name' => 'Pagi', 'start_time' => '07:00', 'end_time' => '15:00', 'is_active' => true]);
+    [$bossUser, $boss] = swapEmployee('Bos');
+    [, $me] = swapEmployee('Andi');
+    [$partnerUser, $partner] = swapEmployee('Budi');
+    $me->update(['manager_id' => $boss->id]);
+    $date = now()->addDays(3)->toDateString();
+    scheduleRow($me, $date, $pagi);
+
+    $swap = ShiftSwapRequest::query()->create(['requester_id' => $me->id, 'requester_date' => $date, 'partner_id' => $partner->id, 'type' => 'cover', 'status' => 'pending_partner']);
+
+    $this->actingAs($partnerUser)->patch(route('my-schedule.swaps.respond', $swap), ['decision' => 'accept'])
+        ->assertSessionHas('status', fn ($m) => str_contains($m, 'atasan'));
+
+    expect($swap->fresh()->status)->toBe(ShiftSwapRequest::STATUS_PENDING_SUPERVISOR)
+        ->and($swap->fresh()->supervisor_id)->toBe($boss->id)
+        ->and($bossUser->notifications()->count())->toBe(1);
+
+    $this->actingAs($bossUser)->get('/my-schedule')->assertOk()->assertSee('Persetujuan Tim');
+});
+
+test('the supervisor approves on the web and both schedules change', function () {
+    $pagi = Shift::query()->create(['code' => 'PG', 'name' => 'Pagi', 'start_time' => '07:00', 'end_time' => '15:00', 'is_active' => true]);
+    $siang = Shift::query()->create(['code' => 'SG', 'name' => 'Siang', 'start_time' => '15:00', 'end_time' => '23:00', 'is_active' => true]);
+    [$bossUser, $boss] = swapEmployee('Bos');
+    [$otherUser] = swapEmployee('Atasan Lain');
+    [$meUser, $me] = swapEmployee('Andi');
+    [$partnerUser, $partner] = swapEmployee('Budi');
+    $date = now()->addDays(3)->toDateString();
+    scheduleRow($me, $date, $pagi);
+    scheduleRow($partner, $date, $siang);
+
+    $swap = ShiftSwapRequest::query()->create(['requester_id' => $me->id, 'requester_date' => $date, 'partner_id' => $partner->id, 'partner_date' => $date, 'type' => 'swap', 'status' => 'pending_supervisor', 'supervisor_id' => $boss->id]);
+
+    $this->actingAs($otherUser)->patch(route('my-schedule.swaps.approve', $swap))->assertForbidden();
+    $this->actingAs($meUser)->patch(route('my-schedule.swaps.approve', $swap))->assertForbidden();
+
+    $this->actingAs($bossUser)->patch(route('my-schedule.swaps.approve', $swap))->assertRedirect();
+
+    expect($swap->fresh()->status)->toBe('approved')
+        ->and($swap->fresh()->reviewed_by)->toBe($bossUser->id)
+        ->and(EmployeeSchedule::query()->where('employee_id', $me->id)->where('work_date', $date)->value('shift_id'))->toBe($siang->id)
+        ->and(EmployeeSchedule::query()->where('employee_id', $partner->id)->where('work_date', $date)->value('shift_id'))->toBe($pagi->id)
+        ->and($meUser->notifications()->latest()->first()->data['message'])->toContain('disetujui oleh atasan')
+        ->and($partnerUser->notifications()->count())->toBe(1);
+});
+
+test('the supervisor can reject', function () {
+    [$bossUser, $boss] = swapEmployee('Bos');
+    [$meUser, $me] = swapEmployee('Andi');
+    [, $partner] = swapEmployee('Budi');
+    $date = now()->addDays(3)->toDateString();
+
+    $swap = ShiftSwapRequest::query()->create(['requester_id' => $me->id, 'requester_date' => $date, 'partner_id' => $partner->id, 'type' => 'cover', 'status' => 'pending_supervisor', 'supervisor_id' => $boss->id]);
+
+    $this->actingAs($bossUser)->patch(route('my-schedule.swaps.reject', $swap), ['decision_notes' => 'Tim kurang orang'])->assertRedirect();
+
+    expect($swap->fresh()->status)->toBe('rejected')
+        ->and($meUser->notifications()->first()->data['message'])->toContain('ditolak oleh atasan');
+});
+
+test('HR decides only when the requester has no supervisor or the supervisor is the partner', function () {
+    [, $boss] = swapEmployee('Bos');
+    [, $me] = swapEmployee('Andi');
+    $me->update(['manager_id' => $boss->id]);
+    $date = now()->addDays(3)->toDateString();
+
+    // Atasannya sendiri yang diajak tukar: tidak boleh memutuskan permintaannya sendiri.
+    $swap = ShiftSwapRequest::query()->create(['requester_id' => $me->id, 'requester_date' => $date, 'partner_id' => $boss->id, 'type' => 'cover', 'status' => 'pending_partner']);
+    app(ShiftSwapService::class)->partnerRespond($swap->fresh(), true);
+
+    expect($swap->fresh()->status)->toBe(ShiftSwapRequest::STATUS_PENDING_HR)
+        ->and($swap->fresh()->supervisor_id)->toBeNull();
+});
+
+test('HR can still take over a swap that waits for the supervisor', function () {
+    $pagi = Shift::query()->create(['code' => 'PG', 'name' => 'Pagi', 'start_time' => '07:00', 'end_time' => '15:00', 'is_active' => true]);
+    [, $boss] = swapEmployee('Bos');
+    [$meUser, $me] = swapEmployee('Andi');
+    [, $partner] = swapEmployee('Budi');
+    $hr = swapHr();
+    $date = now()->addDays(3)->toDateString();
+    scheduleRow($me, $date, $pagi);
+
+    $swap = ShiftSwapRequest::query()->create(['requester_id' => $me->id, 'requester_date' => $date, 'partner_id' => $partner->id, 'type' => 'cover', 'status' => 'pending_supervisor', 'supervisor_id' => $boss->id]);
+
+    $this->actingAs($hr)->get('/attendance/swaps')->assertOk()->assertSee('Menunggu Atasan');
+    $this->actingAs($hr)->patch(route('attendance.swaps.approve', $swap))->assertRedirect();
+
+    expect($swap->fresh()->status)->toBe('approved')
+        ->and($meUser->notifications()->first()->data['message'])->toContain('disetujui oleh HR');
+});
+
+test('a pending swap follows the requester to a new supervisor', function () {
+    [, $oldBoss] = swapEmployee('Bos Lama');
+    [$newBossUser, $newBoss] = swapEmployee('Bos Baru');
+    [, $me] = swapEmployee('Andi');
+    [, $partner] = swapEmployee('Budi');
+    $date = now()->addDays(3)->toDateString();
+
+    $swap = ShiftSwapRequest::query()->create(['requester_id' => $me->id, 'requester_date' => $date, 'partner_id' => $partner->id, 'type' => 'cover', 'status' => 'pending_supervisor', 'supervisor_id' => $oldBoss->id]);
+
+    $me->update(['manager_id' => $newBoss->id]);
+
+    expect($swap->fresh()->supervisor_id)->toBe($newBoss->id)
+        ->and($swap->fresh()->status)->toBe(ShiftSwapRequest::STATUS_PENDING_SUPERVISOR)
+        ->and($newBossUser->notifications()->count())->toBe(1);
+
+    // Atasan dikosongkan: jatuh ke HR.
+    $me->update(['manager_id' => null]);
+
+    expect($swap->fresh()->supervisor_id)->toBeNull()
+        ->and($swap->fresh()->status)->toBe(ShiftSwapRequest::STATUS_PENDING_HR);
+});
+
+test('the requester can still cancel while it waits for the supervisor', function () {
+    [$bossUser, $boss] = swapEmployee('Bos');
+    [$meUser, $me] = swapEmployee('Andi');
+    [, $partner] = swapEmployee('Budi');
+    $date = now()->addDays(3)->toDateString();
+
+    $swap = ShiftSwapRequest::query()->create(['requester_id' => $me->id, 'requester_date' => $date, 'partner_id' => $partner->id, 'type' => 'cover', 'status' => 'pending_supervisor', 'supervisor_id' => $boss->id]);
+
+    $this->actingAs($meUser)->delete(route('my-schedule.swaps.cancel', $swap))->assertRedirect();
+
+    expect($swap->fresh()->status)->toBe('cancelled')
+        ->and($bossUser->notifications()->count())->toBe(1);
 });

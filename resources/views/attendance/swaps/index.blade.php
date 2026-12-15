@@ -2,9 +2,9 @@
     <div class="mx-auto max-w-6xl space-y-6">
         <section class="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
             <div>
-                <p class="text-sm font-medium text-gray-500">Peninjauan HR</p>
+                <p class="text-sm font-medium text-gray-500">Pemantauan HR</p>
                 <h1 class="mt-1 text-2xl font-semibold text-gray-950">Persetujuan Tukar Jadwal</h1>
-                <p class="mt-1 text-sm text-gray-500">Permintaan yang sudah disetujui rekan. Menyetujui akan menerapkan perubahan ke jadwal.</p>
+                <p class="mt-1 text-sm text-gray-500">Setelah rekan menerima, tukar jadwal diputuskan atasan langsung pengaju. HR hanya perlu memutuskan bila pengaju belum punya atasan, tetapi tetap bisa mengambil alih bila perlu.</p>
             </div>
             @if ($pendingCount > 0)<x-status-badge tone="warning">{{ $pendingCount }} menunggu HR</x-status-badge>@endif
         </section>
@@ -18,7 +18,7 @@
 
         <section class="space-y-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
             <div class="flex flex-wrap items-center gap-2">
-                @foreach (['pending_hr' => 'Menunggu HR', 'pending_partner' => 'Menunggu Rekan', 'approved' => 'Disetujui', 'rejected' => 'Ditolak', 'all' => 'Semua'] as $value => $label)
+                @foreach (['awaiting' => 'Menunggu Keputusan', 'pending_supervisor' => 'Menunggu Atasan', 'pending_hr' => 'Menunggu HR', 'pending_partner' => 'Menunggu Rekan', 'approved' => 'Disetujui', 'rejected' => 'Ditolak', 'all' => 'Semua'] as $value => $label)
                     <a href="{{ route('attendance.swaps.index', array_merge(request()->except('page'), ['status' => $value])) }}" @class(['rounded-md px-3 py-1.5 text-sm font-medium', 'bg-primary text-white' => $status === $value, 'border border-gray-200 text-gray-700 hover:bg-gray-50' => $status !== $value])>{{ $label }}</a>
                 @endforeach
             </div>
@@ -72,7 +72,7 @@
                             <tr>
                                 @if ($canDecide)
                                     <td>
-                                        @if ($req->isPendingHr())
+                                        @if ($req->isAwaitingDecision())
                                             <input type="checkbox" data-approve-checkbox value="{{ $req->id }}" aria-label="Pilih permintaan {{ $req->requester?->full_name }}" class="size-4 rounded border-gray-300 text-primary focus:ring-primary/30">
                                         @endif
                                     </td>
@@ -87,11 +87,11 @@
                                 <td class="text-sm text-gray-600">{{ $req->requester_date->translatedFormat('d M') }}@if ($req->partner_date) ⇄ {{ $req->partner_date->translatedFormat('d M') }}@endif</td>
                                 <td>
                                     <x-status-badge :tone="$req->status_tone">{{ $req->status_label }}</x-status-badge>
-                                    @if ($req->reviewer)<p class="mt-1 text-xs text-gray-400">oleh {{ $req->reviewer->name }}</p>@endif
+                                    @if ($req->reviewer)<p class="mt-1 text-xs text-gray-400">oleh {{ $req->reviewer->name }}</p>@elseif ($req->isPendingSupervisor() && $req->supervisor)<p class="mt-1 text-xs text-gray-400">atasan: {{ $req->supervisor->full_name }}</p>@endif
                                 </td>
                                 <td class="text-right">
                                     @can('swaps.update')
-                                        @if ($req->isPendingHr())
+                                        @if ($req->isAwaitingDecision())
                                             <div class="flex justify-end gap-2">
                                                 <form method="POST" action="{{ route('attendance.swaps.approve', $req) }}" onsubmit="return confirm('Setujui & terapkan tukar jadwal?')">@csrf @method('PATCH')<button class="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700">Setujui</button></form>
                                                 <form method="POST" action="{{ route('attendance.swaps.reject', $req) }}">@csrf @method('PATCH')<button class="rounded-md border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50">Tolak</button></form>

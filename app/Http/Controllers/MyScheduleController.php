@@ -65,6 +65,13 @@ class MyScheduleController extends Controller
                 ->with('requester')
                 ->latest('id')
                 ->get(),
+            // Sebagai atasan: tukar jadwal bawahan yang sudah diterima rekannya.
+            'teamPending' => ShiftSwapRequest::query()
+                ->where('supervisor_id', $employee->id)
+                ->where('status', ShiftSwapRequest::STATUS_PENDING_SUPERVISOR)
+                ->with(['requester', 'partner'])
+                ->orderBy('requester_date')
+                ->get(),
             // Tukar shift hanya antar rekan selokasi & berbagi minimal satu divisi.
             'colleagues' => Employee::query()
                 ->active()
@@ -94,12 +101,56 @@ class MyScheduleController extends Controller
         $accept = request()->string('decision')->toString() === 'accept';
         $this->swaps->partnerRespond($swap, $accept);
 
-        return redirect()->route('my-schedule.index')->with('status', $accept ? 'Anda menyetujui, diteruskan ke HR.' : 'Anda menolak permintaan tukar.');
+        return redirect()->route('my-schedule.index')->with('status', self::respondMessage($swap->fresh(), $accept));
+    }
+
+    /** Teks setelah rekan menjawab; dipakai juga oleh API aplikasi HP. */
+    public static function respondMessage(ShiftSwapRequest $swap, bool $accept): string
+    {
+        if (! $accept) {
+            return 'Anda menolak permintaan tukar.';
+        }
+
+        return $swap->isPendingSupervisor()
+            ? 'Anda menyetujui, diteruskan ke atasan '.($swap->requester?->full_name ?? 'pengaju').'.'
+            : 'Anda menyetujui, diteruskan ke HR.';
+    }
+
+    /** Atasan langsung pengaju menyetujui; jadwal langsung diterapkan. */
+    public function approve(Request $request, ShiftSwapRequest $swap): RedirectResponse
+    {
+        $this->authorizeSupervisor($swap);
+
+        $conflicts = $this->swaps->approve($swap, $request->string('decision_notes')->toString() ?: null, 'atasan');
+
+        if ($conflicts !== []) {
+            return redirect()->route('my-schedule.index')->with('error', 'Tidak bisa disetujui: '.implode(' ', $conflicts));
+        }
+
+        return redirect()->route('my-schedule.index')->with('status', 'Tukar jadwal disetujui & jadwal sudah diperbarui.');
+    }
+
+    public function reject(Request $request, ShiftSwapRequest $swap): RedirectResponse
+    {
+        $this->authorizeSupervisor($swap);
+
+        $this->swaps->reject($swap, $request->string('decision_notes')->toString() ?: null, 'atasan');
+
+        return redirect()->route('my-schedule.index')->with('status', 'Tukar jadwal ditolak.');
+    }
+
+    private function authorizeSupervisor(ShiftSwapRequest $swap): void
+    {
+        $me = $this->employee();
+
+        // Pemisahan wewenang: pihak yang terlibat tidak memutuskan permintaannya sendiri.
+        abort_if(in_array($me->id, [$swap->requester_id, $swap->partner_id], true), 403, 'Anda tidak bisa memutuskan tukar jadwal yang melibatkan Anda sendiri.');
+        abort_unless($swap->supervisor_id === $me->id && $swap->isPendingSupervisor(), 403);
     }
 
     public function cancel(ShiftSwapRequest $swap): RedirectResponse
     {
-        abort_unless($swap->requester_id === $this->employee()->id && ($swap->isPendingPartner() || $swap->isPendingHr()), 403);
+        abort_unless($swap->requester_id === $this->employee()->id && ! $swap->isSettled(), 403);
 
         $this->swaps->cancel($swap);
 

@@ -216,3 +216,33 @@ test('tim hari ini mencakup bawahan semua level, lengkap dengan atasan langsungn
     // Pengingat juga boleh ke bawahan tidak langsung.
     mobileAs($egaUser)->postJson("/api/mobile/v1/team/{$cici->id}/remind")->assertOk();
 });
+
+test('atasan melihat dan menyetujui tukar jadwal bawahan dari aplikasi HP', function () {
+    $shift = teamShift();
+    [$bossUser, $boss] = mobileEmployee('Andi Atasan');
+    [$staffUser, $staff] = mobileEmployee('Siti', ['manager_id' => $boss->id]);
+    [, $partner] = mobileEmployee('Rudi', ['manager_id' => $boss->id]);
+    $date = now()->addDays(3)->toDateString();
+    EmployeeSchedule::query()->create(['employee_id' => $staff->id, 'work_date' => $date, 'shift_id' => $shift->id, 'is_day_off' => false, 'source' => 'generated']);
+
+    $swap = \App\Models\ShiftSwapRequest::query()->create([
+        'requester_id' => $staff->id, 'requester_date' => $date, 'partner_id' => $partner->id,
+        'type' => 'cover', 'status' => 'pending_supervisor', 'supervisor_id' => $boss->id,
+    ]);
+
+    mobileAs($bossUser)->getJson('/api/mobile/v1/approvals?type=tukar')
+        ->assertOk()->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.kind', 'swap')
+        ->assertJsonPath('data.0.employee.name', 'Siti')
+        ->assertJsonPath('data.0.as_hr', false);
+
+    // Pihak yang terlibat tidak bisa memutuskan.
+    mobileAs($staffUser)->postJson("/api/mobile/v1/approvals/swap/{$swap->id}/approve")->assertForbidden();
+
+    mobileAs($bossUser)->postJson("/api/mobile/v1/approvals/swap/{$swap->id}/approve")->assertOk();
+
+    expect($swap->fresh()->status)->toBe('approved')
+        ->and(EmployeeSchedule::query()->where('employee_id', $partner->id)->whereDate('work_date', $date)->value('shift_id'))->toBe($shift->id);
+
+    mobileAs($bossUser)->postJson("/api/mobile/v1/approvals/swap/{$swap->id}/reject")->assertStatus(409);
+});

@@ -266,11 +266,12 @@ class DashboardController extends Controller
             'myPending' => LeaveRequest::query()->where('employee_id', $employee->id)
                 ->whereIn('status', [LeaveRequestStatus::PendingSupervisor->value, LeaveRequestStatus::PendingHr->value])->count()
                 + OvertimeApproval::query()->where('employee_id', $employee->id)->where('status', OvertimeApproval::STATUS_PENDING)->count()
-                + $employee->swapRequests()->whereIn('status', [ShiftSwapRequest::STATUS_PENDING_PARTNER, ShiftSwapRequest::STATUS_PENDING_HR])->count()
+                + $employee->swapRequests()->whereIn('status', ShiftSwapRequest::ACTIVE_STATUSES)->count()
                 + $employee->attendanceCorrections()->where('status', AttendanceCorrection::STATUS_PENDING)->count(),
             'needApproval' => LeaveRequest::query()->where('supervisor_id', $employee->id)->where('status', LeaveRequestStatus::PendingSupervisor->value)->count()
                 + OvertimeApproval::query()->where('supervisor_id', $employee->id)->where('status', OvertimeApproval::STATUS_PENDING)->count()
-                + $employee->swapRequestsAsPartner()->where('status', ShiftSwapRequest::STATUS_PENDING_PARTNER)->count(),
+                + $employee->swapRequestsAsPartner()->where('status', ShiftSwapRequest::STATUS_PENDING_PARTNER)->count()
+                + ShiftSwapRequest::query()->where('supervisor_id', $employee->id)->where('status', ShiftSwapRequest::STATUS_PENDING_SUPERVISOR)->count(),
         ];
     }
 

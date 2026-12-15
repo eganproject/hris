@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\Mobile\Hr;
 
+use App\Http\Controllers\MyScheduleController;
 use App\Http\Requests\StoreShiftSwapRequest;
 use App\Models\Employee;
 use App\Models\ShiftSwapRequest;
@@ -84,7 +85,7 @@ class SwapController extends HrController
         $this->swaps->partnerRespond($swap, $accept);
 
         return $this->message(
-            $accept ? 'Anda menyetujui, diteruskan ke HR.' : 'Anda menolak permintaan tukar.',
+            MyScheduleController::respondMessage($swap->fresh(), $accept),
             Present::swap($swap->fresh(), $employee),
         );
     }
@@ -92,7 +93,7 @@ class SwapController extends HrController
     public function destroy(ShiftSwapRequest $swap): JsonResponse
     {
         $employee = $this->employee();
-        abort_unless($swap->requester_id === $employee->id && ($swap->isPendingPartner() || $swap->isPendingHr()), 403, 'Permintaan ini sudah tidak bisa dibatalkan.');
+        abort_unless($swap->requester_id === $employee->id && ! $swap->isSettled(), 403, 'Permintaan ini sudah tidak bisa dibatalkan.');
 
         $this->swaps->cancel($swap);
 

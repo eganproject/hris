@@ -480,12 +480,12 @@ class ApprovalNotifier
     }
 
     /**
-     * Dibatalkan pengaju: rekan yang diminta (dan HR, bila sudah sampai tahap HR)
-     * tidak perlu lagi memutuskannya.
+     * Dibatalkan pengaju: rekan yang diminta (dan atasan/HR, bila sudah sampai tahap
+     * keputusan) tidak perlu lagi memutuskannya.
      */
-    public function swapCancelled(ShiftSwapRequest $swap, bool $wasPendingHr): void
+    public function swapCancelled(ShiftSwapRequest $swap, string $previousStatus): void
     {
-        $swap->loadMissing('requester', 'partner');
+        $swap->loadMissing('requester', 'partner', 'supervisor');
 
         $message = ($swap->requester?->full_name ?? 'Karyawan').' membatalkan permintaan '
             .$swap->type_label.' — '.$this->swapPeriod($swap).'.';
@@ -497,7 +497,16 @@ class ApprovalNotifier
             category: 'swap',
         ));
 
-        if ($wasPendingHr) {
+        if ($previousStatus === ShiftSwapRequest::STATUS_PENDING_SUPERVISOR) {
+            $this->toEmployee($swap->supervisor, new ApprovalNotification(
+                title: 'Permintaan tukar jadwal dibatalkan',
+                message: $message,
+                url: route('my-schedule.index'),
+                category: 'swap',
+            ));
+        }
+
+        if ($previousStatus === ShiftSwapRequest::STATUS_PENDING_HR) {
             $this->toPermission(self::SWAP_APPROVER, new ApprovalNotification(
                 title: 'Permintaan tukar jadwal dibatalkan',
                 message: $message,
@@ -507,6 +516,21 @@ class ApprovalNotifier
         }
     }
 
+    /** Rekan sudah menerima: atasan langsung pengaju yang memutuskan. */
+    public function swapPendingSupervisor(ShiftSwapRequest $swap): void
+    {
+        $swap->loadMissing('requester', 'partner', 'supervisor');
+
+        $this->toEmployee($swap->supervisor, new ApprovalNotification(
+            title: 'Tukar jadwal menunggu persetujuan Anda',
+            message: $swap->requester?->full_name.' ⇄ '.$swap->partner?->full_name.' — '.$swap->type_label.' '.$this->swapPeriod($swap).'.'
+                .' Rekan sudah setuju, menunggu keputusan Anda.',
+            url: route('my-schedule.index'),
+            category: 'swap',
+            meta: ['for' => 'approver'],
+        ));
+    }
+
     public function swapPendingHr(ShiftSwapRequest $swap): void
     {
         $swap->loadMissing('requester', 'partner');
@@ -514,7 +538,7 @@ class ApprovalNotifier
         $this->toPermission(self::SWAP_APPROVER, new ApprovalNotification(
             title: 'Tukar jadwal menunggu HR',
             message: $swap->requester?->full_name.' ⇄ '.$swap->partner?->full_name.' — '.$swap->type_label.' '.$this->swapPeriod($swap).'.'
-                .' Rekan sudah setuju, menunggu keputusan HR.',
+                .' Rekan sudah setuju, menunggu keputusan HR (pengaju tidak punya atasan lain yang bisa memutuskan).',
             url: route('attendance.swaps.index'),
             category: 'swap',
         ), $swap->requester);
@@ -636,7 +660,7 @@ class ApprovalNotifier
         ));
     }
 
-    public function swapDecidedByHr(ShiftSwapRequest $swap): void
+    public function swapDecided(ShiftSwapRequest $swap, string $decidedBy = 'atasan'): void
     {
         $swap->loadMissing('requester', 'partner');
         $approved = $swap->status === ShiftSwapRequest::STATUS_APPROVED;
@@ -646,22 +670,21 @@ class ApprovalNotifier
         $this->toEmployee($swap->requester, new ApprovalNotification(
             title: $approved ? 'Tukar jadwal disetujui' : 'Tukar jadwal ditolak',
             message: $swap->type_label.' Anda dengan '.($swap->partner?->full_name ?? 'rekan').' — '.$period.' — '
-                .($approved ? 'disetujui oleh HR. Jadwal Anda sudah diperbarui.' : 'ditolak oleh HR.')
+                .($approved ? 'disetujui oleh '.$decidedBy.'. Jadwal Anda sudah diperbarui.' : 'ditolak oleh '.$decidedBy.'.')
                 .($swap->decision_notes ? ' Catatan: '.$swap->decision_notes : ''),
             url: route('my-schedule.index'),
             category: 'swap',
         ));
 
-        // The partner's schedule changed too, so let them know on approval.
-        if ($approved) {
-            $this->toEmployee($swap->partner, new ApprovalNotification(
-                title: 'Tukar jadwal disetujui',
-                message: $swap->type_label.' dengan '.($swap->requester?->full_name ?? 'rekan').' — '.$period.' — '
-                    .'disetujui oleh HR. Jadwal Anda sudah diperbarui.',
-                url: route('my-schedule.index'),
-                category: 'swap',
-            ));
-        }
+        // Jadwal rekan juga berubah (atau rekan sudah setuju lalu ditolak), jadi
+        // rekan ikut diberi tahu hasilnya.
+        $this->toEmployee($swap->partner, new ApprovalNotification(
+            title: $approved ? 'Tukar jadwal disetujui' : 'Tukar jadwal ditolak',
+            message: $swap->type_label.' dengan '.($swap->requester?->full_name ?? 'rekan').' — '.$period.' — '
+                .($approved ? 'disetujui oleh '.$decidedBy.'. Jadwal Anda sudah diperbarui.' : 'ditolak oleh '.$decidedBy.'.'),
+            url: route('my-schedule.index'),
+            category: 'swap',
+        ));
     }
 
     // --- HR / admin operational notifications ---

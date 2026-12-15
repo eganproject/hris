@@ -77,8 +77,8 @@ Route::group([], function () {
 
     // Menu atasan (karyawan yang punya bawahan; HR bisa mengambil alih persetujuan)
     Route::get('approvals', [ApprovalController::class, 'index'])->name('approvals.index');
-    Route::post('approvals/{kind}/{id}/approve', [ApprovalController::class, 'approve'])->whereIn('kind', ['leave', 'overtime'])->whereNumber('id')->name('approvals.approve');
-    Route::post('approvals/{kind}/{id}/reject', [ApprovalController::class, 'reject'])->whereIn('kind', ['leave', 'overtime'])->whereNumber('id')->name('approvals.reject');
+    Route::post('approvals/{kind}/{id}/approve', [ApprovalController::class, 'approve'])->whereIn('kind', ['leave', 'overtime', 'swap'])->whereNumber('id')->name('approvals.approve');
+    Route::post('approvals/{kind}/{id}/reject', [ApprovalController::class, 'reject'])->whereIn('kind', ['leave', 'overtime', 'swap'])->whereNumber('id')->name('approvals.reject');
     Route::get('team/today', [TeamController::class, 'today'])->name('team.today');
     Route::post('team/{employee}/remind', [TeamController::class, 'remind'])->name('team.remind');
     Route::get('team/members/{employee}', [TeamMemberController::class, 'show'])->whereNumber('employee')->name('team.members.show');
