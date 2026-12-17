@@ -8,6 +8,7 @@ use App\Support\ApprovalNotifier;
 use App\Support\DataScope;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
@@ -154,11 +155,18 @@ class AttendanceCorrectionController extends Controller
      */
     private function applyCorrection(AttendanceCorrection $correction, ?int $reviewerId = null): void
     {
+        // Jam yang tidak diajukan tetap memakai jam yang sudah tercatat. Pengajuan
+        // "jam pulang saja" tidak boleh menghapus jam masuk dari tablet/mesin, dan
+        // sebaliknya. Kolom kosong di formulir artinya "tidak diubah".
+        $existing = $correction->employee->attendances()
+            ->whereDate('work_date', Carbon::parse($correction->work_date)->toDateString())
+            ->first();
+
         $this->resolver->resolve(
             $correction->employee,
             $correction->work_date,
-            $correction->requested_clock_in,
-            $correction->requested_clock_out,
+            $this->hm($correction->requested_clock_in) ?? $existing?->clock_in?->format('H:i'),
+            $this->hm($correction->requested_clock_out) ?? $existing?->clock_out?->format('H:i'),
             'Koreksi disetujui: '.$correction->reason,
         );
 
@@ -167,6 +175,14 @@ class AttendanceCorrectionController extends Controller
             'reviewed_by' => $reviewerId ?? auth()->id(),
             'decided_at' => now(),
         ])->save();
+    }
+
+    /** "08:00:00" / "08:00" -> "08:00"; kosong -> null. */
+    private function hm(mixed $time): ?string
+    {
+        $time = trim((string) $time);
+
+        return $time === '' ? null : substr($time, 0, 5);
     }
 
     /** Pemisahan wewenang: tidak bisa memutuskan koreksi absensi milik sendiri. */
