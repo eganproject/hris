@@ -4,8 +4,10 @@ use App\Models\Attendance;
 use App\Models\AttendanceCorrection;
 use App\Models\Employee;
 use App\Models\User;
+use App\Services\AttendanceResolver;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
@@ -247,4 +249,49 @@ test('the self-service and review pages render', function () {
 
     $hr = correctionHr();
     $this->actingAs($hr)->get('/attendance/corrections')->assertOk()->assertSee('Bukti');
+});
+
+test('koreksi jam pulang saja tidak menghapus jam masuk yang sudah tercatat (kasus tablet)', function () {
+    [, $employee] = correctionEmployee();
+    $hr = correctionHr();
+
+    // Masuk tercatat dari tablet, pulang terlewat.
+    app(AttendanceResolver::class)->resolve($employee, Carbon::parse('2026-02-10'), '07:55', null);
+
+    $correction = AttendanceCorrection::query()->create([
+        'employee_id' => $employee->id,
+        'work_date' => '2026-02-10',
+        'requested_clock_in' => null,
+        'requested_clock_out' => '17:10',
+        'reason' => 'Lupa absen pulang',
+        'status' => 'pending',
+    ]);
+
+    $this->actingAs($hr)->patch(route('attendance.corrections.approve', $correction))->assertRedirect();
+
+    $attendance = Attendance::query()->where('employee_id', $employee->id)->sole();
+    expect($attendance->clock_in?->format('H:i'))->toBe('07:55')
+        ->and($attendance->clock_out?->format('H:i'))->toBe('17:10');
+});
+
+test('koreksi jam masuk saja tidak menghapus jam pulang, juga lewat setujui massal', function () {
+    [, $employee] = correctionEmployee();
+    $hr = correctionHr();
+
+    app(AttendanceResolver::class)->resolve($employee, Carbon::parse('2026-02-11'), null, '17:05');
+
+    $correction = AttendanceCorrection::query()->create([
+        'employee_id' => $employee->id,
+        'work_date' => '2026-02-11',
+        'requested_clock_in' => '08:02',
+        'requested_clock_out' => null,
+        'reason' => 'Wajah tidak terbaca saat masuk',
+        'status' => 'pending',
+    ]);
+
+    $this->actingAs($hr)->post(route('attendance.corrections.bulk-approve'), ['ids' => [$correction->id]])->assertRedirect();
+
+    $attendance = Attendance::query()->where('employee_id', $employee->id)->sole();
+    expect($attendance->clock_in?->format('H:i'))->toBe('08:02')
+        ->and($attendance->clock_out?->format('H:i'))->toBe('17:05');
 });
