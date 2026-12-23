@@ -611,20 +611,53 @@ class ApprovalNotifier
 
         $type = $this->leaveType($leave);
         $period = $this->leavePeriod($leave);
+        $reason = $leave->cancel_reason ? ' Alasan: '.$leave->cancel_reason : '';
 
         $this->toEmployee($leave->employee, new ApprovalNotification(
             title: $type.' dibatalkan',
             message: $wasApproved
-                ? $type.' Anda yang sudah disetujui — '.$period.' — dibatalkan oleh HR. Absensi pada hari tersebut dikembalikan.'
+                ? $type.' Anda yang sudah disetujui — '.$period.' — dibatalkan oleh HR. Absensi pada hari tersebut dikembalikan.'.$reason
                 : 'Pengajuan '.$type.' Anda — '.$period.' — dibatalkan.',
             url: route('my-leave.index'),
             category: 'leave',
         ));
 
-        // Atasan yang masih menunggu keputusan perlu tahu permintaannya sudah gugur.
+        // Atasan perlu tahu: yang masih menunggu keputusan, permintaannya gugur; yang
+        // sudah menyetujui, cuti timnya batal sehingga orangnya kembali bekerja.
         $this->toEmployee($leave->supervisor, new ApprovalNotification(
-            title: 'Pengajuan '.$type.' dibatalkan',
-            message: ($leave->employee?->full_name ?? 'Karyawan').' membatalkan pengajuan '.$type.' — '.$period.'.',
+            title: ($wasApproved ? $type : 'Pengajuan '.$type).' dibatalkan',
+            message: $wasApproved
+                ? 'HR membatalkan '.$type.' '.($leave->employee?->full_name ?? 'karyawan').' yang sudah disetujui — '.$period.'.'.$reason
+                : ($leave->employee?->full_name ?? 'Karyawan').' membatalkan pengajuan '.$type.' — '.$period.'.',
+            url: route('my-leave.index'),
+            category: 'leave',
+        ));
+    }
+
+    /**
+     * HR/superadmin mengubah cuti yang sudah disetujui (jenis/tanggal/alasan).
+     * Karyawan dan atasannya diberi tahu apa yang berubah dan alasannya.
+     */
+    public function leaveRevised(LeaveRequest $leave, LeaveRequest $before): void
+    {
+        $leave->loadMissing('employee', 'leaveType', 'supervisor');
+        $before->loadMissing('leaveType');
+
+        $type = $this->leaveType($leave);
+        $from = $this->leaveType($before).' '.$this->leavePeriod($before);
+        $to = $type.' '.$this->leavePeriod($leave);
+        $note = $leave->revision_note ? ' Alasan: '.$leave->revision_note : '';
+
+        $this->toEmployee($leave->employee, new ApprovalNotification(
+            title: $type.' Anda diubah HR',
+            message: 'Cuti Anda yang sudah disetujui diubah HR: '.$from.' menjadi '.$to.'.'.$note,
+            url: route('my-leave.index'),
+            category: 'leave',
+        ));
+
+        $this->toEmployee($leave->supervisor, new ApprovalNotification(
+            title: $type.' '.($leave->employee?->full_name ?? 'karyawan').' diubah HR',
+            message: 'Cuti '.($leave->employee?->full_name ?? 'karyawan').' yang sudah disetujui diubah HR: '.$from.' menjadi '.$to.'.'.$note,
             url: route('my-leave.index'),
             category: 'leave',
         ));

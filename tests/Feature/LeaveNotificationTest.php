@@ -134,7 +134,7 @@ test('a rejection says at which step it was rejected, and why', function () {
         ->and($inbox[0]['message'])->toContain('ditolak oleh atasan');
 });
 
-test('an approved leave can no longer be cancelled by HR', function () {
+test('an approved leave cannot be cancelled by HR without leave.revise', function () {
     ['employeeUser' => $employeeUser, 'supervisorUser' => $supervisorUser, 'hr' => $hr, 'type' => $type] = leaveNotificationFixture('Cuti Tahunan');
 
     $this->actingAs($employeeUser)->post('/my-leave', [
@@ -149,8 +149,9 @@ test('an approved leave can no longer be cancelled by HR', function () {
     // Persetujuan atasan sudah final; tidak ada tahap HR yang menyusul.
     $this->actingAs($supervisorUser)->patch("/my-leave/{$leave->id}/approve")->assertRedirect();
 
-    // Rute pembatalan cuti sudah tidak ada — pengajuan yang disetujui bersifat final.
-    $this->actingAs($hr)->patch("/attendance/leave/{$leave->id}/cancel")->assertNotFound();
+    // Membatalkan cuti yang sudah disetujui butuh izin leave.revise — HR yang hanya
+    // memegang leave.update (memutuskan pengajuan) tidak bisa.
+    $this->actingAs($hr)->patch("/attendance/leave/{$leave->id}/cancel", ['cancel_reason' => 'x'])->assertForbidden();
     expect($leave->fresh()->status)->toBe(LeaveRequestStatus::Approved);
 });
 

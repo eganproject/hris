@@ -72,6 +72,8 @@
                                 <td>
                                     <x-status-badge :tone="$req->status->tone()">{{ $req->status->label() }}</x-status-badge>
                                     @if ($req->decision_notes)<p class="mt-1 text-xs text-gray-500">{{ $req->decision_notes }}</p>@endif
+                                    @if ($req->revised_at)<p class="mt-1 text-xs text-gray-500">Diubah HR: {{ $req->revision_note }}</p>@endif
+                                    @if ($req->cancelled_by)<p class="mt-1 text-xs text-gray-500">Dibatalkan HR: {{ $req->cancel_reason }}</p>@endif
                                 </td>
                                 <td class="text-right">
                                     <div class="flex items-center justify-end gap-2">
