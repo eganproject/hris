@@ -18,6 +18,7 @@ use App\Models\ScheduleAssignment;
 use App\Models\SchedulePattern;
 use App\Models\Shift;
 use App\Models\User;
+use App\Services\CollectiveLeaveService;
 use App\Services\DefaultOfficeSchedule;
 use App\Services\ScheduleGenerator;
 use App\Support\ActivityLogger;
@@ -691,13 +692,32 @@ class ScheduleController extends Controller
 
         $date = Carbon::parse($request->date('work_date'));
 
+        // Cuti bersama hanya boleh ditetapkan atau diubah oleh pemegang izinnya
+        // (bawaan: HRD & superadmin). Tanpa penjaga ini, siapa pun yang boleh
+        // mengubah jadwal bisa diam-diam menimpa hari cuti bersama menjadi hari kerja.
+        $collective = $request->boolean('is_collective_leave');
+        $canCollective = $request->user()->can('collective-leave.update');
+        $wasCollective = $employee->schedules()
+            ->whereDate('work_date', $date->toDateString())
+            ->where('is_collective_leave', true)
+            ->exists();
+
+        if (($collective || $wasCollective) && ! $canCollective) {
+            $message = $wasCollective
+                ? 'Hari ini cuti bersama. Hanya HRD atau superadmin yang bisa mengubahnya.'
+                : 'Hanya HRD atau superadmin yang bisa menetapkan cuti bersama.';
+
+            abort(403, $message);
+        }
+
         $this->generator->override(
             $employee,
             $date,
-            $request->boolean('is_day_off') ? null : $request->integer('shift_id'),
-            $request->boolean('is_day_off'),
-            $request->string('note')->toString() ?: null,
+            $request->boolean('is_day_off') || $collective ? null : $request->integer('shift_id'),
+            $request->boolean('is_day_off') || $collective,
+            $request->string('note')->toString() ?: ($collective ? CollectiveLeaveService::DEFAULT_NOTE : null),
             $request->boolean('is_wfh'),
+            $collective,
         );
 
         // AJAX: kirim balik sel yang sudah diperbarui (dirender dari partial yang sama
@@ -807,6 +827,10 @@ class ScheduleController extends Controller
             $import->importedDays(),
             $import->importedEmployees(),
         );
+
+        if ($import->skippedCollectiveDays() > 0) {
+            $status .= sprintf(' %d hari cuti bersama dilewati (tidak ditimpa).', $import->skippedCollectiveDays());
+        }
 
         return redirect()
             ->route('attendance.schedules.index', ['month' => $period?->format('Y-m')] + $request->only('branch_id', 'department_id', 'job_position_id', 'search'))

@@ -15,12 +15,13 @@
 @php
     $key = $day->toDateString();
     $mode = \App\Support\WorkMode::for($sched, $leave);
-    $isManual = $sched && $sched->source === \App\Enums\ScheduleSource::Manual;
+    $isManual = $sched && $sched->source === \App\Enums\ScheduleSource::Manual && ! $sched->is_collective_leave;
 
     // Sumber-nya penting bagi HR: yang berasal dari pengajuan tidak bisa disunting
     // dari sel ini, harus lewat menu Cuti & Izin.
     $title = $mode->describe($sched)
-        .($leave ? ' (disetujui)' : '')
+        .($leave && $mode->key !== 'collective' ? ' (disetujui)' : '')
+        .($sched?->is_collective_leave && $sched->note && $sched->note !== $mode->label ? ': '.$sched->note : '')
         .($isManual ? ' (manual)' : '');
 @endphp
 <button type="button"
@@ -30,6 +31,7 @@
         data-shift="{{ $sched && ! $sched->is_day_off ? $sched->shift_id : '' }}"
         data-off="{{ $sched && $sched->is_day_off ? 1 : 0 }}"
         data-wfh="{{ $sched && ! $sched->is_day_off && $sched->is_wfh ? 1 : 0 }}"
+        data-collective="{{ $sched && $sched->is_collective_leave ? 1 : 0 }}"
         data-leave="{{ $leave ? ($leave->leaveType?->name ?? 'Cuti') : '' }}"
     @else disabled @endcan
     @class([
@@ -38,8 +40,8 @@
         $mode->chipClasses(),
         // Garis tepi menandai asal-usulnya: biru = override manual, kuning = dari
         // pengajuan yang disetujui (tidak bisa disunting dari sini).
-        'ring-1 ring-amber-400' => (bool) $leave,
-        'ring-1 ring-blue-400' => ! $leave && $isManual,
+        'ring-1 ring-amber-400' => (bool) $leave && $mode->key !== 'collective',
+        'ring-1 ring-blue-400' => ! $leave && $isManual && $mode->key !== 'collective',
     ])
     title="{{ $title }}">
     {{ $mode->short }}

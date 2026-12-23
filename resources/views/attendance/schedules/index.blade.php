@@ -13,6 +13,11 @@
                         <x-icon name="upload" class="size-4"/> Import Excel
                     </button>
                 @endcan
+                @can('collective-leave.update')
+                    <button type="button" data-open-collective class="inline-flex items-center gap-1.5 rounded-md border border-teal-200 bg-teal-50 px-4 py-2.5 text-sm font-medium text-teal-800 shadow-xs transition hover:bg-teal-100">
+                        Cuti Bersama
+                    </button>
+                @endcan
                 @can('schedules.update')
                     {{-- Carries every filter, so regenerating covers exactly the rows on screen. --}}
                     <form method="POST" action="{{ route('attendance.schedules.generate') }}" data-generate-form data-no-confirm="true">
@@ -201,6 +206,7 @@
                     <span class="inline-flex items-center gap-1.5"><span class="inline-block size-3 rounded bg-indigo-100 ring-1 ring-indigo-200"></span> WFH (🏠) — tetap bekerja</span>
                     <span class="inline-flex items-center gap-1.5"><span class="inline-block size-3 rounded bg-blue-100 ring-1 ring-blue-200"></span> Dinas luar (DL) — tetap bekerja</span>
                     <span class="inline-flex items-center gap-1.5"><span class="inline-block size-3 rounded bg-amber-100 ring-1 ring-amber-200"></span> Cuti/izin disetujui (kode jenis)</span>
+                    <span class="inline-flex items-center gap-1.5"><span class="inline-block size-3 rounded bg-teal-100 ring-1 ring-teal-200"></span> Cuti bersama (CB) — tidak memotong saldo cuti</span>
                     <span class="inline-flex items-center gap-1.5"><span class="inline-block size-3 rounded text-gray-300">—</span> Libur</span>
                     <span class="inline-flex items-center gap-1.5"><span class="inline-block size-3 rounded ring-1 ring-blue-400"></span> Override manual</span>
                     <span class="inline-flex items-center gap-1.5"><span class="inline-block size-3 rounded bg-red-50"></span> Hari libur nasional</span>
@@ -273,7 +279,14 @@
                     <p class="mt-1 text-sm text-gray-500"><span id="ov-emp-name" class="font-medium text-gray-700"></span> · <span id="ov-date-label"></span></p>
                     <p id="ov-leave" hidden class="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">Karyawan ini sudah disetujui <span id="ov-leave-type" class="font-semibold"></span> pada tanggal tersebut.</p>
                 </div>
-                <label class="flex items-center gap-2 text-sm font-medium text-gray-700">
+                <p id="ov-collective-locked" hidden class="rounded-md border border-teal-200 bg-teal-50 px-3 py-2 text-xs text-teal-800">Hari ini cuti bersama. Hanya HRD atau superadmin yang bisa mengubahnya.</p>
+                @can('collective-leave.update')
+                    <label class="flex items-start gap-2 text-sm font-medium text-gray-700">
+                        <input type="checkbox" name="is_collective_leave" value="1" id="ov-collective" class="mt-0.5 size-4 rounded border-gray-300 text-primary focus:ring-primary">
+                        <span>Cuti bersama <span class="block text-xs font-normal text-gray-500">Libur dari perusahaan, tidak memotong saldo cuti karyawan.</span></span>
+                    </label>
+                @endcan
+                <label id="ov-day-off-wrap" class="flex items-center gap-2 text-sm font-medium text-gray-700">
                     <input type="checkbox" name="is_day_off" value="1" id="ov-day-off" class="size-4 rounded border-gray-300 text-primary focus:ring-primary">
                     Tandai sebagai libur
                 </label>
@@ -301,6 +314,80 @@
             </form>
         </dialog>
         @endif
+    @endcan
+
+    @can('collective-leave.update')
+        {{-- Cuti bersama massal: semua karyawan aktif dalam cakupan, bisa disaring
+             per lokasi/divisi. Tidak membuat pengajuan cuti, jadi saldo tidak berkurang. --}}
+        <dialog id="collective-dialog" @if ($errors->hasAny(['start_date', 'end_date', 'action'])) data-open-on-load @endif class="w-full max-w-md rounded-lg p-0 backdrop:bg-black/40">
+            <form method="POST" action="{{ route('attendance.schedules.collective-leave') }}" class="space-y-4 p-6" data-loading-title="Menyimpan cuti bersama..." data-loading-message="Memperbarui jadwal karyawan.">
+                @csrf
+                <div>
+                    <h3 class="text-base font-semibold text-gray-950">Cuti Bersama</h3>
+                    <p class="mt-1 text-sm text-gray-500">Tandai tanggal sebagai cuti bersama di jadwal. Saldo cuti karyawan tidak berkurang.</p>
+                </div>
+                @if ($errors->hasAny(['start_date', 'end_date', 'action', 'branch_id', 'department_id', 'note']))
+                    <div class="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                        @foreach ($errors->only(['start_date', 'end_date', 'action', 'branch_id', 'department_id', 'note']) as $message)<p>{{ $message }}</p>@endforeach
+                    </div>
+                @endif
+                <div class="flex gap-4 text-sm text-gray-700">
+                    <label class="flex items-center gap-2"><input type="radio" name="action" value="apply" @checked(old('action', 'apply') === 'apply') class="size-4 border-gray-300 text-primary focus:ring-primary"> Tetapkan</label>
+                    <label class="flex items-center gap-2"><input type="radio" name="action" value="clear" @checked(old('action') === 'clear') class="size-4 border-gray-300 text-primary focus:ring-primary"> Batalkan</label>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label for="cb-start" class="block text-sm font-medium text-gray-700">Dari tanggal</label>
+                        <input type="date" name="start_date" id="cb-start" required value="{{ old('start_date') }}" class="mt-2 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm shadow-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/20">
+                    </div>
+                    <div>
+                        <label for="cb-end" class="block text-sm font-medium text-gray-700">Sampai tanggal</label>
+                        <input type="date" name="end_date" id="cb-end" required value="{{ old('end_date') }}" class="mt-2 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm shadow-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/20">
+                    </div>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label for="cb-branch" class="block text-sm font-medium text-gray-700">Lokasi</label>
+                        <select name="branch_id" id="cb-branch" class="mt-2 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm shadow-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/20">
+                            <option value="">Semua lokasi</option>
+                            @foreach ($branches as $branch)
+                                <option value="{{ $branch->id }}" @selected((int) old('branch_id') === $branch->id)>{{ $branch->name }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div>
+                        <label for="cb-department" class="block text-sm font-medium text-gray-700">Divisi</label>
+                        <select name="department_id" id="cb-department" class="mt-2 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm shadow-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/20">
+                            <option value="">Semua divisi</option>
+                            @foreach ($departments as $department)
+                                <option value="{{ $department->id }}" @selected((int) old('department_id') === $department->id)>{{ $department->name }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                </div>
+                <div>
+                    <label for="cb-note" class="block text-sm font-medium text-gray-700">Keterangan <span class="text-gray-400">(opsional)</span></label>
+                    <input type="text" name="note" id="cb-note" maxlength="255" value="{{ old('note') }}" placeholder="mis. Cuti bersama Natal" class="mt-2 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm shadow-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/20">
+                </div>
+                <p class="text-xs text-gray-500">Berlaku untuk semua karyawan aktif yang bisa Anda lihat di jadwal, sesuai lokasi dan divisi di atas. Membatalkan mengembalikan hari itu ke pola jadwal.</p>
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" data-close-collective class="rounded-md border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">Batal</button>
+                    <button type="submit" class="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-white hover:bg-primary-hover">Simpan</button>
+                </div>
+            </form>
+        </dialog>
+        <script>
+            (() => {
+                const dialog = document.getElementById('collective-dialog');
+                if (!dialog) return;
+                document.querySelector('[data-open-collective]')?.addEventListener('click', () => dialog.showModal());
+                dialog.querySelector('[data-close-collective]')?.addEventListener('click', () => dialog.close());
+                const start = document.getElementById('cb-start');
+                const end = document.getElementById('cb-end');
+                start.addEventListener('change', () => { if (!end.value || end.value < start.value) end.value = start.value; });
+                if (dialog.hasAttribute('data-open-on-load')) dialog.showModal();
+            })();
+        </script>
     @endcan
 
     {{-- Izinnya harus sama dengan tombol pembukanya di header halaman. Sebelumnya

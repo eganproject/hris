@@ -10,6 +10,7 @@ use App\Http\Controllers\AssetCategoryController;
 use App\Http\Controllers\AssetController;
 use App\Http\Controllers\AssetDocumentController;
 use App\Http\Controllers\AttendanceController;
+use App\Http\Controllers\CollectiveLeaveController;
 use App\Http\Controllers\AttendanceCorrectionAttachmentController;
 use App\Http\Controllers\AttendanceCorrectionController;
 use App\Http\Controllers\AttendanceMapController;
@@ -453,6 +454,8 @@ Route::middleware('auth')->group(function () {
         // Membersihkan sisa jadwal satu bulan milik satu karyawan — jalan keluar untuk
         // baris yang terlanjur ter-generate dari pola yang sudah tidak ada lagi.
         Route::delete('schedules/employees/{employee}/period', [ScheduleController::class, 'destroyPeriod'])->middleware('permission:schedules.delete')->name('schedules.period.destroy');
+        // Cuti bersama: tidak memotong saldo cuti; hanya HRD & superadmin (izin tersendiri).
+        Route::post('schedules/collective-leave', [CollectiveLeaveController::class, 'store'])->middleware('permission:collective-leave.update')->name('schedules.collective-leave');
 
         Route::get('leave', [LeaveController::class, 'index'])->middleware('permission:leave.view')->name('leave.index');
         Route::get('leave/create', [LeaveController::class, 'create'])->middleware('permission:leave.create')->name('leave.create');

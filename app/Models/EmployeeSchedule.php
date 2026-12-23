@@ -17,6 +17,7 @@ class EmployeeSchedule extends Model
     'shift_id',
     'is_day_off',
     'is_wfh',
+    'is_collective_leave',
     'source',
     'schedule_assignment_id',
     'note',
@@ -27,6 +28,7 @@ class EmployeeSchedule extends Model
         return [
             'is_day_off' => 'boolean',
             'is_wfh' => 'boolean',
+            'is_collective_leave' => 'boolean',
             'source' => ScheduleSource::class,
         ];
     }

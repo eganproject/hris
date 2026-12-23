@@ -66,6 +66,9 @@ return [
             // "update" sehingga tidak bisa diberikan atau dicabut terpisah — bahkan
             // tidak kelihatan di matriks Kontrol Akses.
             'schedules' => ['label' => 'Jadwal Kerja', 'actions' => ['view', 'create', 'update', 'delete', 'import']],
+            // Menandai hari sebagai cuti bersama (tidak memotong saldo cuti). Terpisah
+            // dari "Ubah" jadwal karena bawaannya hanya untuk HRD & superadmin.
+            'collective-leave' => ['label' => 'Cuti Bersama', 'actions' => ['update']],
         ],
 
         // Grup dan label mengikuti sidebar: baris yang ditaruh di grup lain atau
@@ -179,6 +182,7 @@ return [
             'holidays.view', 'holidays.create', 'holidays.update', 'holidays.delete',
             'schedule-patterns.view', 'schedule-patterns.create', 'schedule-patterns.update', 'schedule-patterns.delete',
             'schedules.view', 'schedules.create', 'schedules.update', 'schedules.delete', 'schedules.import',
+            'collective-leave.update',
             'leave.view', 'leave.create', 'leave.update', 'leave.delete', 'leave.revise',
             'leave-types.view', 'leave-types.create', 'leave-types.update', 'leave-types.delete',
             'leave-balances.view', 'leave-balances.update',

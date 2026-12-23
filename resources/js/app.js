@@ -2127,21 +2127,30 @@ document.querySelectorAll('[data-approve-scope]').forEach((scope) => {
         const shift = field('ov-shift');
         const shiftWrap = field('ov-shift-wrap');
         const wfh = field('ov-wfh');
+        // Hanya ada untuk HRD/superadmin (izin collective-leave.update).
+        const collective = field('ov-collective');
+        const dayOffWrap = field('ov-day-off-wrap');
+        const collectiveLocked = field('ov-collective-locked');
         const usesSelect2 = Boolean($(shift).data('select2'));
         let activeSlot = null;
 
         const syncOff = () => {
-            shiftWrap.style.display = dayOff.checked ? 'none' : '';
-            shift.disabled = dayOff.checked;
-            // Shift wajib dipilih kecuali hari ini ditandai libur.
-            shift.required = !dayOff.checked;
+            // Cuti bersama = tidak bekerja: sembunyikan pilihan libur & shift.
+            const isCollective = Boolean(collective?.checked);
+            dayOffWrap.style.display = isCollective ? 'none' : '';
+            const off = dayOff.checked || isCollective;
+
+            shiftWrap.style.display = off ? 'none' : '';
+            shift.disabled = off;
+            // Shift wajib dipilih kecuali hari ini ditandai libur / cuti bersama.
+            shift.required = !off;
 
             // WFH tidak berlaku pada hari libur.
-            if (dayOff.checked) {
+            if (off) {
                 wfh.checked = false;
             }
 
-            wfh.disabled = dayOff.checked;
+            wfh.disabled = off;
 
             // Yang dilihat pengguna adalah widget select2, bukan <select> aslinya —
             // select2 menyembunyikannya. Menyetel .value/.disabled dari kode tidak
@@ -2184,6 +2193,15 @@ document.querySelectorAll('[data-approve-scope]').forEach((scope) => {
             dayOff.checked = cell.dataset.off === '1';
             shift.value = cell.dataset.shift || '';
             wfh.checked = cell.dataset.wfh === '1';
+            const isCollectiveDay = cell.dataset.collective === '1';
+
+            if (collective) {
+                collective.checked = isCollectiveDay;
+            }
+
+            // Tanpa izin cuti bersama, hari cuti bersama hanya bisa dilihat.
+            collectiveLocked.hidden = !(isCollectiveDay && !collective);
+            overrideForm.querySelector('button[type="submit"]').hidden = isCollectiveDay && !collective;
             field('ov-note').value = '';
             // Ingatkan bila hari itu karyawan sudah disetujui cuti/izin.
             field('ov-leave-type').textContent = cell.dataset.leave || '';
@@ -2193,6 +2211,7 @@ document.querySelectorAll('[data-approve-scope]').forEach((scope) => {
         });
 
         dayOff.addEventListener('change', syncOff);
+        collective?.addEventListener('change', syncOff);
         dialog.querySelector('[data-close-dialog]')?.addEventListener('click', () => dialog.close());
 
         overrideForm.addEventListener('submit', async (event) => {

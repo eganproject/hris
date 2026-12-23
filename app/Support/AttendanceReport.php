@@ -28,6 +28,7 @@ class AttendanceReport
         // Daftar status "hadir" berasal dari enum agar rekap ini, papan harian, dan
         // ekspor log absensi tidak pernah memakai definisi yang berbeda.
         $worked = "'".implode("','", AttendanceStatus::workedValues())."'";
+        $nonWorking = "'".implode("','", AttendanceStatus::nonWorkingValues())."'";
 
         $stats = Attendance::query()
             ->whereBetween('work_date', [$from, $to])
@@ -48,10 +49,10 @@ class AttendanceReport
                 SUM(CASE WHEN status = 'sick' THEN 1 ELSE 0 END) as sakit,
                 COALESCE(SUM(late_minutes), 0) as terlambat_menit,
                 COALESCE(SUM(work_minutes), 0) as kerja_menit,
-                -- "Hari" = hari kerja terjadwal; libur nasional & libur jadwal tidak
-                -- dihitung agar breakdown (hadir+alfa+cuti+izin+sakit) berdamai dengan
+                -- "Hari" = hari kerja terjadwal; libur nasional, libur jadwal & cuti
+                -- bersama tidak dihitung agar breakdown (hadir+alfa+cuti+izin+sakit) berdamai dengan
                 -- totalnya.
-                SUM(CASE WHEN status NOT IN ('holiday','day_off') THEN 1 ELSE 0 END) as total_hari
+                SUM(CASE WHEN status NOT IN ({$nonWorking}) THEN 1 ELSE 0 END) as total_hari
                 SQL)
             ->groupBy('employee_id')
             ->get()

@@ -63,7 +63,10 @@ final class ScheduleDays
 
             return [
                 'date' => $key,
-                'mode' => $mode->key, // office | wfh | trip | leave | off | none
+                // Aplikasi HP belum mengenal "collective": kirim sebagai "leave" dengan
+                // label "Cuti Bersama" supaya tampil sebagai hari tidak bekerja.
+                'mode' => $mode->key === 'collective' ? 'leave' : $mode->key, // office | wfh | trip | leave | off | none
+                'is_collective_leave' => $mode->key === 'collective',
                 'label' => $holiday && ! $approved ? $holiday->name : $mode->label,
                 'is_working' => $mode->isWorking && ! $holiday,
                 'is_day_off' => (bool) $schedule?->is_day_off,
