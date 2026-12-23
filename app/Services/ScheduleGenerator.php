@@ -138,8 +138,14 @@ class ScheduleGenerator
     /**
      * Set or clear a single day as a manual override that the generator won't touch.
      */
-    public function override(Employee $employee, CarbonInterface $date, ?int $shiftId, bool $isDayOff, ?string $note = null, bool $isWfh = false): EmployeeSchedule
+    public function override(Employee $employee, CarbonInterface $date, ?int $shiftId, bool $isDayOff, ?string $note = null, bool $isWfh = false, bool $isCollectiveLeave = false): EmployeeSchedule
     {
+        // Cuti bersama selalu berarti tidak bekerja: tanpa shift dan tanpa WFH.
+        if ($isCollectiveLeave) {
+            $isDayOff = true;
+            $shiftId = null;
+        }
+
         $schedule = EmployeeSchedule::query()->updateOrCreate(
             ['employee_id' => $employee->id, 'work_date' => Carbon::parse($date)->toDateString()],
             [
@@ -147,6 +153,7 @@ class ScheduleGenerator
                 'is_day_off' => $isDayOff,
                 // WFH hanya berlaku pada hari kerja (bukan libur, dan ada shift-nya).
                 'is_wfh' => $isWfh && ! $isDayOff && $shiftId !== null,
+                'is_collective_leave' => $isCollectiveLeave,
                 'source' => ScheduleSource::Manual,
                 'note' => $note,
             ],

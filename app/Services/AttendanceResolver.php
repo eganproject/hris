@@ -15,7 +15,7 @@ use Illuminate\Support\Carbon;
  * approved leave and any clock punches — into a single resolved AttendanceStatus
  * plus its derived numbers (lateness, work minutes, overtime).
  *
- * Precedence: Holiday > approved Leave > scheduled shift/day-off vs. punches.
+ * Precedence: Holiday > Cuti Bersama (jadwal) > approved Leave > scheduled shift/day-off vs. punches.
  */
 class AttendanceResolver
 {
@@ -82,6 +82,22 @@ class AttendanceResolver
         if ($holiday) {
             $result['holiday_id'] = $holiday->id;
             $result['status'] = AttendanceStatus::Holiday;
+
+            if ($in && $out) {
+                $result['work_minutes'] = $this->minutes($in, $out);
+                $result['overtime_minutes'] = $result['work_minutes'];
+            }
+
+            return $result;
+        }
+
+        // 1b. Cuti bersama yang ditandai HR di jadwal. Bukan alfa dan bukan cuti
+        // pribadi (tidak pernah memakai saldo cuti), jadi diperlakukan seperti hari
+        // libur: mengalahkan pengajuan pada hari yang sama, dan kerja pada hari itu
+        // dihitung seluruhnya sebagai lembur.
+        if ($schedule?->is_collective_leave) {
+            $result['shift_id'] = null;
+            $result['status'] = AttendanceStatus::CollectiveLeave;
 
             if ($in && $out) {
                 $result['work_minutes'] = $this->minutes($in, $out);

@@ -21,7 +21,8 @@ class ScheduleOverrideRequest extends FormRequest
             'work_date' => ['required', 'date'],
             'is_day_off' => ['sometimes', 'boolean'],
             'is_wfh' => ['sometimes', 'boolean'],
-            'shift_id' => ['nullable', 'required_without:is_day_off', 'integer', 'exists:shifts,id'],
+            'is_collective_leave' => ['sometimes', 'boolean'],
+            'shift_id' => ['nullable', 'required_without_all:is_day_off,is_collective_leave', 'integer', 'exists:shifts,id'],
             'note' => ['nullable', 'string', 'max:255'],
         ];
     }

@@ -334,7 +334,10 @@ class ShiftSwapService
     {
         $dateStr = Carbon::parse($date)->toDateString();
 
-        return $employee->leaveRequests()->approvedOn($dateStr)->exists();
+        // Cuti bersama ikut dihitung: tukar jadwal tidak boleh menimpanya menjadi
+        // hari kerja (hanya HRD/superadmin yang boleh mengubah cuti bersama).
+        return $employee->leaveRequests()->approvedOn($dateStr)->exists()
+            || (bool) $this->scheduleOn($employee, $date)?->is_collective_leave;
     }
 
     private function scheduleOn(Employee $employee, CarbonInterface $date): ?EmployeeSchedule
