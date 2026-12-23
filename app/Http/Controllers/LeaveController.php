@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Enums\LeaveRequestStatus;
+use App\Http\Requests\ReviseLeaveRequest;
 use App\Http\Requests\StoreLeaveRequest;
 use App\Models\Employee;
 use App\Models\LeaveRequest;
@@ -31,7 +32,7 @@ class LeaveController extends Controller
         $filters = $request->only(['search', 'status', 'leave_type_id', 'branch_id', 'department_id', 'date_from', 'date_to']);
 
         $leaveRequests = LeaveRequest::query()
-            ->with(['employee', 'leaveType', 'supervisor', 'approver'])
+            ->with(['employee', 'leaveType', 'supervisor', 'approver', 'reviser', 'canceller'])
             ->tap(fn ($query) => $scope->constrain($query))
             ->when($filters['status'] ?? null, fn ($query, string $status) => $query->where('status', $status))
             ->when($filters['leave_type_id'] ?? null, fn ($query, $typeId) => $query->where('leave_type_id', $typeId))
@@ -155,6 +156,63 @@ class LeaveController extends Controller
         }
 
         return redirect()->route('attendance.leave.index')->with('status', $message);
+    }
+
+    /**
+     * Formulir ubah/batalkan cuti yang SUDAH disetujui (HR & superadmin, izin
+     * leave.revise). Kasus umumnya: karyawan ingin membatalkan atau menggeser cuti
+     * yang terlanjur disetujui atasan.
+     */
+    public function edit(Request $request, LeaveRequest $leaveRequest): View
+    {
+        $this->authorizeRevision($request, $leaveRequest);
+
+        return view('attendance.leave.edit', [
+            'leave' => $leaveRequest->load(['employee', 'leaveType', 'supervisor', 'approver', 'reviser']),
+            'leaveTypes' => LeaveType::query()
+                ->where(fn ($q) => $q->where('is_active', true)->orWhere('id', $leaveRequest->leave_type_id))
+                ->orderBy('name')
+                ->get(),
+        ]);
+    }
+
+    public function update(ReviseLeaveRequest $request, LeaveRequest $leaveRequest): RedirectResponse
+    {
+        $this->authorizeRevision($request, $leaveRequest);
+
+        $data = $request->validated();
+        $this->workflow->revise($leaveRequest, $data, $request->user(), $data['revision_note']);
+
+        return redirect()->route('attendance.leave.index')->with('status', 'Cuti/izin diperbarui. Karyawan dan atasannya sudah diberi tahu.');
+    }
+
+    public function cancel(Request $request, LeaveRequest $leaveRequest): RedirectResponse
+    {
+        $this->authorizeRevision($request, $leaveRequest);
+
+        $data = $request->validate(
+            ['cancel_reason' => ['required', 'string', 'max:1000']],
+            ['cancel_reason.required' => 'Tulis alasan pembatalan — karyawan dan atasannya akan menerimanya.'],
+        );
+
+        $this->workflow->cancel($leaveRequest, $request->user(), $data['cancel_reason']);
+
+        return redirect()->route('attendance.leave.index')->with('status', 'Cuti/izin dibatalkan. Saldo dan absensinya sudah dikembalikan.');
+    }
+
+    /**
+     * Hanya cuti berstatus Disetujui, dalam cakupan data pengguna, dan bukan cuti
+     * miliknya sendiri (HR tidak mengubah keputusan atas cutinya sendiri).
+     */
+    private function authorizeRevision(Request $request, LeaveRequest $leaveRequest): void
+    {
+        DataScope::forTeam($request->user())->authorize($leaveRequest->employee);
+        abort_unless($leaveRequest->status === LeaveRequestStatus::Approved, 403, 'Hanya cuti/izin yang sudah disetujui yang bisa diubah atau dibatalkan di sini.');
+        abort_if(
+            $leaveRequest->employee?->user_id !== null && $leaveRequest->employee->user_id === $request->user()->id,
+            403,
+            'Anda tidak bisa mengubah atau membatalkan cuti/izin Anda sendiri.',
+        );
     }
 
     /**

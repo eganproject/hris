@@ -125,12 +125,22 @@
                                     @if ($leaveRequest->approver)
                                         <p class="text-xs text-gray-400">HR: {{ $leaveRequest->approver->name }}</p>
                                     @endif
+                                    @if ($leaveRequest->revised_at)
+                                        <p class="max-w-[16rem] text-xs text-gray-400">Diubah {{ $leaveRequest->reviser?->name ?? 'HR' }}: {{ $leaveRequest->revision_note }}</p>
+                                    @endif
+                                    @if ($leaveRequest->cancelled_by)
+                                        <p class="max-w-[16rem] text-xs text-gray-400">Dibatalkan {{ $leaveRequest->canceller?->name ?? 'HR' }}: {{ $leaveRequest->cancel_reason }}</p>
+                                    @endif
                                 </td>
                                 <td class="text-right">
-                                    {{-- Hanya pengajuan yang masih menunggu keputusan yang punya aksi. Cuti/izin
-                                         yang sudah DISETUJUI bersifat final: tidak bisa dibatalkan maupun dihapus.
-                                         Pengajuan yang belum disetujui hanya bisa dihapus oleh karyawan yang
+                                    {{-- Pengajuan yang menunggu: setujui/tolak (leave.update). Cuti yang sudah
+                                         DISETUJUI: ubah/batalkan oleh HR & superadmin (leave.revise), kecuali
+                                         cutinya sendiri. Menghapus pengajuan tetap hanya oleh karyawan yang
                                          mengajukan (menu Cuti Saya). --}}
+                                    @php
+                                        $isOwn = $leaveRequest->employee?->user_id && $leaveRequest->employee->user_id === auth()->id();
+                                        $canRevise = auth()->user()->can('leave.revise') && $leaveRequest->status === \App\Enums\LeaveRequestStatus::Approved && ! $isOwn;
+                                    @endphp
                                     @if (auth()->user()->can('leave.update') && $leaveRequest->status->isPending())
                                         <x-action-menu>
                                             <form method="POST" action="{{ route('attendance.leave.approve', $leaveRequest) }}" data-no-confirm="true">
@@ -141,6 +151,11 @@
                                                 @csrf @method('PATCH')
                                                 <button type="submit" class="action-menu-item action-menu-item-danger"><x-icon name="user-x"/> Tolak</button>
                                             </form>
+                                        </x-action-menu>
+                                    @elseif ($canRevise)
+                                        <x-action-menu>
+                                            <a href="{{ route('attendance.leave.edit', $leaveRequest) }}" class="action-menu-item"><x-icon name="pencil"/> Ubah</a>
+                                            <a href="{{ route('attendance.leave.edit', $leaveRequest) }}#batal" class="action-menu-item action-menu-item-danger"><x-icon name="x"/> Batalkan</a>
                                         </x-action-menu>
                                     @else
                                         <span class="text-xs text-gray-400">—</span>

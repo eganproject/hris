@@ -22,6 +22,10 @@ return [
         'assign' => 'Serahkan',
         'return' => 'Terima',
         'transfer' => 'Pindahkan',
+        // Mengubah/membatalkan cuti yang SUDAH disetujui atasan. Terpisah dari
+        // "update" (memutuskan pengajuan yang masih menunggu) karena mengubah
+        // keputusan final lebih berat bobotnya — default hanya HR & superadmin.
+        'revise' => 'Ubah Final',
     ],
 
     /**
@@ -68,7 +72,7 @@ return [
         // bernama lain (dulu "Lembur (rekap HR)" di grup Absensi) tidak ketemu saat
         // dicari dari nama menunya. Memindahkan baris tidak mengubah nama permission.
         'Cuti & Lembur' => [
-            'leave' => ['label' => 'Cuti & Izin', 'actions' => ['view', 'create', 'update', 'delete']],
+            'leave' => ['label' => 'Cuti & Izin', 'actions' => ['view', 'create', 'update', 'delete', 'revise']],
             'leave-types' => ['label' => 'Jenis Cuti', 'actions' => ['view', 'create', 'update', 'delete']],
             'leave-balances' => ['label' => 'Kuota Cuti', 'actions' => ['view', 'update']],
             // "Ubah" = HR boleh mengambil alih keputusan lembur (mis. atasan sedang cuti)
@@ -175,7 +179,7 @@ return [
             'holidays.view', 'holidays.create', 'holidays.update', 'holidays.delete',
             'schedule-patterns.view', 'schedule-patterns.create', 'schedule-patterns.update', 'schedule-patterns.delete',
             'schedules.view', 'schedules.create', 'schedules.update', 'schedules.delete', 'schedules.import',
-            'leave.view', 'leave.create', 'leave.update', 'leave.delete',
+            'leave.view', 'leave.create', 'leave.update', 'leave.delete', 'leave.revise',
             'leave-types.view', 'leave-types.create', 'leave-types.update', 'leave-types.delete',
             'leave-balances.view', 'leave-balances.update',
             'reports.attendance.view', 'reports.attendance.export',

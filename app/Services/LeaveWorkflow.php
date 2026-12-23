@@ -154,15 +154,23 @@ class LeaveWorkflow
      * Cancelling keeps the request (and its decision trail) but takes it out of
      * effect. An already-approved leave also gives its days back to attendance, so
      * they revert from "Cuti" to the punch-based status.
+     *
+     * Saldo tidak perlu disentuh: sisa cuti selalu dihitung dari pengajuan yang
+     * masih berlaku, jadi begitu statusnya Dibatalkan, harinya otomatis kembali.
      */
-    public function cancel(LeaveRequest $request): void
+    public function cancel(LeaveRequest $request, ?User $actor = null, ?string $reason = null): void
     {
         $wasApproved = $request->status === LeaveRequestStatus::Approved;
 
         // Sama seperti approve(): pembatalan cuti yang sudah disetujui juga
         // mengembalikan hari-harinya ke absensi, jadi keduanya satu kesatuan.
-        DB::transaction(function () use ($request, $wasApproved) {
-            $request->update(['status' => LeaveRequestStatus::Cancelled]);
+        DB::transaction(function () use ($request, $wasApproved, $actor, $reason) {
+            $request->update([
+                'status' => LeaveRequestStatus::Cancelled,
+                'cancelled_by' => $actor?->id,
+                'cancelled_at' => now(),
+                'cancel_reason' => $reason,
+            ]);
 
             if ($wasApproved) {
                 $this->syncAttendance($request);
@@ -170,5 +178,36 @@ class LeaveWorkflow
         });
 
         app(ApprovalNotifier::class)->leaveCancelled($request, $wasApproved);
+    }
+
+    /**
+     * HR/superadmin mengubah cuti yang SUDAH disetujui: jenis, tanggal, atau alasan.
+     * Statusnya tetap Disetujui. Absensi pada rentang lama DAN rentang baru diproses
+     * ulang — hari yang tidak lagi tercakup kembali ke status berdasarkan absen,
+     * hari yang baru tercakup menjadi Cuti.
+     *
+     * @param  array{leave_type_id:int, start_date:string, end_date:string, reason?:?string}  $data
+     */
+    public function revise(LeaveRequest $request, array $data, User $actor, string $note): void
+    {
+        $old = $request->replicate();
+
+        DB::transaction(function () use ($request, $data, $actor, $note, $old) {
+            $request->update([
+                'leave_type_id' => $data['leave_type_id'],
+                'start_date' => $data['start_date'],
+                'end_date' => $data['end_date'],
+                'reason' => $data['reason'] ?? null,
+                'revised_by' => $actor->id,
+                'revised_at' => now(),
+                'revision_note' => $note,
+            ]);
+
+            $old->setRelation('employee', $request->employee);
+            $this->syncAttendance($old);
+            $this->syncAttendance($request->fresh());
+        });
+
+        app(ApprovalNotifier::class)->leaveRevised($request->fresh(['employee', 'leaveType']), $old);
     }
 }

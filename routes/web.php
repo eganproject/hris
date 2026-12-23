@@ -460,10 +460,13 @@ Route::middleware('auth')->group(function () {
         Route::post('leave', [LeaveController::class, 'store'])->middleware('permission:leave.create')->name('leave.store');
         Route::patch('leave/{leaveRequest}/approve', [LeaveController::class, 'approve'])->middleware('permission:leave.update')->name('leave.approve');
         Route::patch('leave/{leaveRequest}/reject', [LeaveController::class, 'reject'])->middleware('permission:leave.update')->name('leave.reject');
-        // Cuti/izin yang sudah DISETUJUI bersifat final — tidak bisa dibatalkan.
-        // Catatan: pengajuan cuti/izin HANYA boleh dihapus oleh karyawan yang
-        // mengajukannya (lihat my-leave.destroy). HR menyetujui/menolak/membatalkan,
-        // tetapi tidak menghapus pengajuan orang lain.
+        // Cuti/izin yang sudah DISETUJUI hanya bisa diubah/dibatalkan oleh pemegang
+        // leave.revise (default HR & superadmin), dengan alasan yang dikirim ke
+        // karyawan dan atasannya. Pengajuan cuti/izin HANYA boleh dihapus oleh
+        // karyawan yang mengajukannya (lihat my-leave.destroy).
+        Route::get('leave/{leaveRequest}/edit', [LeaveController::class, 'edit'])->middleware('permission:leave.revise')->name('leave.edit');
+        Route::put('leave/{leaveRequest}', [LeaveController::class, 'update'])->middleware('permission:leave.revise')->name('leave.update');
+        Route::patch('leave/{leaveRequest}/cancel', [LeaveController::class, 'cancel'])->middleware('permission:leave.revise')->name('leave.cancel');
 
         // Master data cuti: jenis cuti + kuota per karyawan. Rute literal
         // (create, leave-balances) dideklarasikan sebelum wildcard {leaveType}.

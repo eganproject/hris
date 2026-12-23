@@ -27,6 +27,12 @@ class LeaveRequest extends Model
         'approved_by',
         'decided_at',
         'decision_notes',
+        'revised_by',
+        'revised_at',
+        'revision_note',
+        'cancelled_by',
+        'cancelled_at',
+        'cancel_reason',
     ];
 
     protected function casts(): array
@@ -37,6 +43,8 @@ class LeaveRequest extends Model
             'status' => LeaveRequestStatus::class,
             'supervisor_decided_at' => 'datetime',
             'decided_at' => 'datetime',
+            'revised_at' => 'datetime',
+            'cancelled_at' => 'datetime',
             'attachment_size' => 'integer',
         ];
     }
@@ -99,6 +107,18 @@ class LeaveRequest extends Model
     public function approver(): BelongsTo
     {
         return $this->belongsTo(User::class, 'approved_by');
+    }
+
+    /** HR/superadmin yang terakhir mengubah cuti yang sudah disetujui. */
+    public function reviser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'revised_by');
+    }
+
+    /** Pembatal cuti yang sudah disetujui (HR/superadmin). */
+    public function canceller(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'cancelled_by');
     }
 
     public function supervisorApprover(): BelongsTo
