@@ -3,9 +3,11 @@
 namespace App\Models;
 
 use App\Enums\LeaveRequestStatus;
+use DateTimeInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Carbon;
 
 class LeaveRequest extends Model
 {
@@ -128,8 +130,35 @@ class LeaveRequest extends Model
         ]);
     }
 
+    /** Jumlah hari yang dihitung, disimpan per instance agar tidak query berulang. */
+    private ?int $countedDays = null;
+
     public function getDaysAttribute(): int
     {
-        return (int) $this->start_date->diffInDays($this->end_date) + 1;
+        return $this->countedDays ??= self::countDays($this->employee_id, $this->start_date, $this->end_date);
+    }
+
+    /**
+     * Hari cuti yang dihitung untuk rentang ini: hari kalender dikurangi hari yang
+     * ditandai cuti bersama di jadwal karyawan. Cuti bersama tidak boleh memotong
+     * saldo, termasuk ketika jatuh di tengah cuti tahunan yang sudah diajukan.
+     */
+    public static function countDays(?int $employeeId, DateTimeInterface|string $start, DateTimeInterface|string $end): int
+    {
+        $start = Carbon::parse($start)->startOfDay();
+        $end = Carbon::parse($end)->startOfDay();
+        $calendar = (int) $start->diffInDays($end) + 1;
+
+        if (! $employeeId) {
+            return $calendar;
+        }
+
+        $collective = EmployeeSchedule::query()
+            ->where('employee_id', $employeeId)
+            ->where('is_collective_leave', true)
+            ->whereBetween('work_date', [$start->toDateString(), $end->toDateString()])
+            ->count();
+
+        return max(0, $calendar - $collective);
     }
 }

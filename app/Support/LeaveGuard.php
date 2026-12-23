@@ -35,7 +35,8 @@ class LeaveGuard
         $type = LeaveType::find($leaveTypeId);
 
         if ($type && $type->counts_against_balance) {
-            $days = (int) $startDate->diffInDays($endDate) + 1;
+            // Hari cuti bersama di dalam rentang tidak memakai saldo.
+            $days = LeaveRequest::countDays($employee->id, $startDate, $endDate);
             $remaining = app(LeaveBalanceService::class)->remaining($employee, $type, $startDate, $exceptId);
 
             if ($days > $remaining) {

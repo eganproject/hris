@@ -173,3 +173,48 @@ test('a shift swap cannot take over a collective leave day', function () {
 
     expect($errors)->toContain('Rekan sedang cuti/libur pada tanggal itu.');
 });
+
+test('a collective leave day inside an annual leave request does not use the balance', function () {
+    $f = collectiveFixture();
+    $type = LeaveType::query()->create([
+        'code' => 'CT', 'name' => 'Cuti Tahunan', 'attendance_status' => 'leave',
+        'is_paid' => true, 'counts_against_balance' => true, 'default_quota_days' => 12, 'is_active' => true,
+    ]);
+    $balances = app(LeaveBalanceService::class);
+    $at = now()->addDays(3);
+
+    $leave = LeaveRequest::query()->create([
+        'employee_id' => $f['employee']->id, 'leave_type_id' => $type->id,
+        'start_date' => now()->addDays(2)->toDateString(), 'end_date' => now()->addDays(4)->toDateString(),
+        'reason' => 'Liburan', 'status' => 'approved',
+    ]);
+    expect($leave->days)->toBe(3);
+    $before = $balances->remaining($f['employee'], $type, $at);
+
+    // HR menetapkan cuti bersama di tengah rentang cuti yang sudah disetujui.
+    $this->actingAs($f['hr'])->post('/attendance/schedules/collective-leave', [
+        'action' => 'apply', 'start_date' => $f['date'], 'end_date' => $f['date'],
+    ])->assertRedirect();
+
+    expect($leave->fresh()->days)->toBe(2)
+        ->and($balances->remaining($f['employee'], $type, $at))->toBe($before + 1)
+        ->and(app(AttendanceResolver::class)->resolve($f['employee'], $at)->status)->toBe(AttendanceStatus::CollectiveLeave);
+
+    // Dibatalkan: hari itu kembali terhitung.
+    $this->actingAs($f['hr'])->post('/attendance/schedules/collective-leave', [
+        'action' => 'clear', 'start_date' => $f['date'], 'end_date' => $f['date'],
+    ])->assertRedirect();
+
+    expect($leave->fresh()->days)->toBe(3);
+});
+
+test('the quota check on a new request ignores collective leave days', function () {
+    $f = collectiveFixture();
+    $type = LeaveType::query()->create([
+        'code' => 'CT', 'name' => 'Cuti Tahunan', 'attendance_status' => 'leave',
+        'is_paid' => true, 'counts_against_balance' => true, 'default_quota_days' => 12, 'is_active' => true,
+    ]);
+    EmployeeSchedule::query()->where('employee_id', $f['employee']->id)->update(['is_collective_leave' => true, 'is_day_off' => true, 'shift_id' => null]);
+
+    expect(LeaveRequest::countDays($f['employee']->id, now()->addDays(2), now()->addDays(4)))->toBe(2);
+});
