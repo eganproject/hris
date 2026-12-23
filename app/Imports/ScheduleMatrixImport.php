@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Services\ScheduleGenerator;
 use App\Support\DataScope;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Maatwebsite\Excel\Concerns\ToCollection;
@@ -77,6 +78,8 @@ class ScheduleMatrixImport implements ToCollection, WithMultipleSheets
 
     private int $importedDays = 0;
 
+    private int $skippedCollectiveDays = 0;
+
     /**
      * Shift aktif dikelompokkan menurut jamnya ("08:00-17:00" => shift), supaya sel
      * yang diisi jam bisa dicocokkan tanpa memindai daftar shift tiap sel.
@@ -133,6 +136,12 @@ class ScheduleMatrixImport implements ToCollection, WithMultipleSheets
     public function importedDays(): int
     {
         return $this->importedDays;
+    }
+
+    /** Hari cuti bersama di file yang dilewati (tidak ditimpa). */
+    public function skippedCollectiveDays(): int
+    {
+        return $this->skippedCollectiveDays;
     }
 
     public function period(): ?CarbonImmutable
@@ -546,7 +555,21 @@ class ScheduleMatrixImport implements ToCollection, WithMultipleSheets
 
         DB::transaction(function () use ($prepared, $generator) {
             foreach ($prepared as $entry) {
+                // Hari cuti bersama hanya diatur HRD/superadmin dari halaman Jadwal
+                // Kerja; impor roster tidak boleh menimpanya menjadi hari kerja.
+                $collective = $entry['employee']->schedules()
+                    ->where('is_collective_leave', true)
+                    ->pluck('work_date')
+                    ->map(fn ($date) => Carbon::parse($date)->toDateString())
+                    ->flip();
+
                 foreach ($entry['days'] as $day) {
+                    if ($collective->has($day['date']->toDateString())) {
+                        $this->skippedCollectiveDays++;
+
+                        continue;
+                    }
+
                     // The generator re-resolves any attendance already recorded for
                     // the day, so a roster filled in after the fact turns a wrongly
                     // stored "Libur" into the correct status.

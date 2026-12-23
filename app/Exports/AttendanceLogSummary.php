@@ -16,7 +16,7 @@ use Illuminate\Support\Collection;
 class AttendanceLogSummary
 {
     /** Status yang berarti orangnya memang tidak dijadwalkan bekerja. */
-    private const NON_WORKING = [AttendanceStatus::Holiday, AttendanceStatus::DayOff];
+    private const NON_WORKING = AttendanceStatus::NON_WORKING;
 
     /**
      * @param  Collection<int, Attendance>  $rows
@@ -105,7 +105,7 @@ class AttendanceLogSummary
             'sakit' => $countOf(AttendanceStatus::Sick),
             'wfh' => $countOf(AttendanceStatus::Wfh),
             'dinas_luar' => $countOf(AttendanceStatus::BusinessTrip),
-            'libur' => $countOf(AttendanceStatus::Holiday) + $countOf(AttendanceStatus::DayOff),
+            'libur' => $countOf(AttendanceStatus::Holiday) + $countOf(AttendanceStatus::DayOff) + $countOf(AttendanceStatus::CollectiveLeave),
             'jam_kerja' => $this->hours((int) $rows->sum('work_minutes')),
             'jam_lembur' => $this->hours((int) $rows->sum('overtime_minutes')),
             'telat_menit' => $lateMinutes,

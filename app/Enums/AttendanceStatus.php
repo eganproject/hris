@@ -19,6 +19,7 @@ enum AttendanceStatus: string
     case Wfh = 'wfh';                // Kerja dari rumah
     case Holiday = 'holiday';        // Hari libur
     case DayOff = 'day_off';         // Libur sesuai jadwal
+    case CollectiveLeave = 'collective_leave'; // Cuti bersama (tidak memotong saldo cuti)
 
     /**
      * Status yang dihitung sebagai "hadir" di laporan: orangnya bekerja hari itu,
@@ -29,6 +30,20 @@ enum AttendanceStatus: string
      * @var list<self>
      */
     public const WORKED = [self::Present, self::Late, self::EarlyLeave, self::Wfh, self::BusinessTrip];
+
+    /**
+     * Status yang berarti orangnya memang tidak dijadwalkan bekerja: tidak dihitung
+     * sebagai hari kerja di laporan (bukan alfa, bukan cuti pribadi).
+     *
+     * @var list<self>
+     */
+    public const NON_WORKING = [self::Holiday, self::DayOff, self::CollectiveLeave];
+
+    /** @return list<string> */
+    public static function nonWorkingValues(): array
+    {
+        return array_map(fn (self $status) => $status->value, self::NON_WORKING);
+    }
 
     /** @return list<string> */
     public static function workedValues(): array
@@ -55,6 +70,7 @@ enum AttendanceStatus: string
             self::Wfh => 'WFH',
             self::Holiday => 'Libur Nasional',
             self::DayOff => 'Libur',
+            self::CollectiveLeave => 'Cuti Bersama',
         };
     }
 
@@ -68,7 +84,7 @@ enum AttendanceStatus: string
             self::Late, self::EarlyLeave => 'warning',
             self::Absent => 'danger',
             self::Leave, self::Permit, self::Sick, self::BusinessTrip => 'info',
-            self::Holiday, self::DayOff => 'neutral',
+            self::Holiday, self::DayOff, self::CollectiveLeave => 'neutral',
         };
     }
 

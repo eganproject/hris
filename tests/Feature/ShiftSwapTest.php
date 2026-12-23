@@ -252,13 +252,13 @@ test('a failure midway through applying a swap leaves nothing behind', function 
     {
         public int $calls = 0;
 
-        public function override(Employee $employee, CarbonInterface $date, ?int $shiftId, bool $isDayOff, ?string $note = null, bool $isWfh = false): EmployeeSchedule
+        public function override(Employee $employee, CarbonInterface $date, ?int $shiftId, bool $isDayOff, ?string $note = null, bool $isWfh = false, bool $isCollectiveLeave = false): EmployeeSchedule
         {
             if (++$this->calls === 3) {
                 throw new RuntimeException('kegagalan simulasi di tengah penerapan');
             }
 
-            return parent::override($employee, $date, $shiftId, $isDayOff, $note, $isWfh);
+            return parent::override($employee, $date, $shiftId, $isDayOff, $note, $isWfh, $isCollectiveLeave);
         }
     };
     app()->instance(ScheduleGenerator::class, $generator);

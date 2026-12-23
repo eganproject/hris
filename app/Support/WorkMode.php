@@ -31,6 +31,12 @@ final class WorkMode
         $shiftCode = $schedule?->shift?->code ?? '?';
         $leaveStatus = $leave?->leaveType?->attendance_status;
 
+        // 0. Cuti bersama dari jadwal mengalahkan pengajuan apa pun pada hari itu,
+        //    sama seperti di AttendanceResolver.
+        if ($schedule?->is_collective_leave) {
+            return new self('collective', 'Cuti Bersama', 'CB', false);
+        }
+
         // 1. WFH & dinas luar yang disetujui tetap BEKERJA — tidak boleh disamakan
         //    dengan cuti. Inilah yang membedakan kelas ini dari perlakuan lama, yang
         //    mewarnai semua pengajuan disetujui sebagai "tidak masuk".
@@ -74,6 +80,7 @@ final class WorkMode
             'wfh' => 'bg-indigo-100 text-indigo-700',
             'trip' => 'bg-blue-100 text-blue-700',
             'leave' => 'bg-amber-100 text-amber-800',
+            'collective' => 'bg-teal-100 text-teal-800',
             'office' => 'bg-primary/10 text-primary',
             'off' => 'bg-gray-50 text-gray-400',
             default => 'text-gray-300',
